@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playground · Oficina Next</title>
+<link rel="stylesheet" href="vendor/codemirror.css">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f8fa;--surface:#fff;--ink:#1f2328;--muted:#59636e;--line:#d1d9e0;--accent:#0969da;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--soft:#eef3f8;--ed:#0d1117;--edink:#e6edf3;
+  --sans:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;color-scheme:light}
+:root[data-theme="dark"]{--bg:#0d1117;--surface:#151b23;--ink:#e6edf3;--muted:#9198a1;--line:#30363d;--accent:#4493f8;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--soft:#1c2430;--ed:#010409;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.app{display:grid;grid-template-rows:auto 1fr;height:100%}
+.barra{display:flex;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
+.barra .t{font-weight:600;font-size:13px;margin-right:auto;display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.barra .t small{font-family:var(--mono);color:var(--muted);font-weight:400}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:5px 10px;font-size:13px;font-weight:500;min-height:32px;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{border-color:var(--accent)}
+.btn.pri{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn.perigo{background:var(--bad);border-color:var(--bad);color:#fff}
+.est{font-family:var(--mono);font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.est i{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.est.trab i{background:var(--warn)}.est.erro i{background:var(--bad)}
+.vistas{display:none;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.vistas button{border:0;background:transparent;padding:5px 10px;font-size:13px;font-weight:600;color:var(--muted)}
+.vistas button[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
+.corpo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}
+.lado{display:grid;grid-template-rows:auto 1fr auto;min-height:0;border-right:1px solid var(--line)}
+.abas{display:flex;overflow-x:auto;background:var(--ed);scrollbar-width:thin;align-items:stretch}
+.abas button.arq{flex:none;border:0;border-right:1px solid #30363d;background:transparent;color:#8b949e;padding:7px 10px;font:12.5px var(--mono);white-space:nowrap;display:flex;gap:6px;align-items:center}
+.abas button.arq[aria-current="true"]{background:#1f2630;color:#fff;box-shadow:inset 0 -2px 0 var(--accent)}
+.abas button.arq .x{opacity:.5;padding:0 2px;border-radius:3px}
+.abas button.arq .x:hover{opacity:1;background:#30363d}
+.abas button.arq.err{color:#ff9b93}
+.abas .novo{border:0;background:transparent;color:#8b949e;padding:0 10px;font-size:16px}
+.novoBox{display:flex;gap:6px;padding:6px 8px;background:#161b22;align-items:center;flex-wrap:wrap}
+.novoBox input{flex:1;min-width:160px;background:#0d1117;border:1px solid #30363d;color:#e6edf3;border-radius:6px;padding:5px 8px;font:13px var(--mono)}
+.novoBox span{color:#8b949e;font-size:12px}
+.novoBox .btn{background:#21262d;border-color:#30363d;color:#e6edf3}
+.ed{min-height:0;position:relative;background:var(--ed)}
+.CodeMirror{position:absolute;inset:0;height:auto;font:13.5px/1.55 var(--mono);background:var(--ed);color:var(--edink)}
+.CodeMirror-gutters{background:var(--ed);border-right:1px solid #21262d}
+.CodeMirror-linenumber{color:#484f58}
+.CodeMirror-cursor{border-left:2px solid #e6edf3}
+.CodeMirror-selected,.CodeMirror-focused .CodeMirror-selected{background:#264f78!important}
+.CodeMirror-matchingbracket{color:#fff!important;background:#2f3b4d}
+.cm-s-of .cm-keyword{color:#ff7b72}.cm-s-of .cm-def{color:#d2a8ff}.cm-s-of .cm-variable{color:#e6edf3}.cm-s-of .cm-variable-2{color:#ffa657}.cm-s-of .cm-variable-3,.cm-s-of .cm-type{color:#7ee787}.cm-s-of .cm-property{color:#79c0ff}.cm-s-of .cm-string,.cm-s-of .cm-string-2{color:#a5d6ff}.cm-s-of .cm-number,.cm-s-of .cm-atom{color:#79c0ff}.cm-s-of .cm-comment{color:#8b949e;font-style:italic}.cm-s-of .cm-tag{color:#7ee787}.cm-s-of .cm-attribute{color:#79c0ff}.cm-s-of .cm-bracket{color:#8b949e}.cm-s-of .cm-operator{color:#ff7b72}.cm-s-of .cm-meta{color:#ffa657}.cm-s-of .cm-qualifier{color:#d2a8ff}.cm-s-of .cm-builtin{color:#ffa657}.cm-s-of .cm-error{color:#ff7b72;background:none}
+.linhaErro{background:rgba(248,81,73,.14)}
+.linhaErro .CodeMirror-linenumber{color:#ff7b72}
+.painel{border-top:1px solid var(--line);background:var(--surface);display:grid;grid-template-rows:auto 1fr;height:190px}
+.painel.min{height:auto}
+.painel.min .pc{display:none}
+.pt{display:flex;gap:2px;border-bottom:1px solid var(--line);padding:0 6px;align-items:center}
+.pt button{border:0;background:transparent;padding:7px 10px;font-size:12.5px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent}
+.pt button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.pt .cont{font-family:var(--mono);font-weight:600;font-size:11px;border-radius:999px;padding:0 6px;margin-left:4px;background:var(--soft)}
+.pt .cont.r{background:var(--bad);color:#fff}.pt .cont.g{background:var(--ok);color:#fff}
+.pt .esp{margin-left:auto}
+.pc{overflow:auto;padding:6px 10px;font-size:13px}
+.dg{display:flex;gap:8px;padding:4px 2px;border-bottom:1px solid var(--line);cursor:pointer;align-items:baseline}
+.dg:hover{background:var(--soft)}
+.dg .pos{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.dg .msg{white-space:pre-wrap}
+.dg .ic{font-weight:700;font-family:var(--mono)}
+.dg.erro .ic{color:var(--bad)}.dg.aviso .ic{color:var(--warn)}
+.vazio{color:var(--muted);padding:8px 2px}
+.cl{font-family:var(--mono);font-size:12.5px;padding:3px 2px;border-bottom:1px solid var(--line);white-space:pre-wrap}
+.cl.warn{color:var(--warn)}.cl.error{color:var(--bad)}
+.lado{display:inline-block;font:600 10px system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em;background:#3b2f63;color:#d6ccff;border-radius:4px;padding:1px 5px;margin-right:6px;vertical-align:1px}
+.lado.acao{background:#1f4d3a;color:#b8f0d4;text-transform:none}
+.tg{margin:6px 0}.tg>b{font:600 12px var(--mono)}.tg small{color:var(--muted);margin-left:4px}
+.bk .tbs{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0;align-items:center}
+.tb{font:12px var(--mono);border:1px solid var(--line);background:var(--bg);color:inherit;border-radius:6px;padding:3px 8px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.tb[aria-pressed=true]{border-color:var(--acc,#2563eb);box-shadow:0 0 0 1px var(--acc,#2563eb)}
+.tb small{color:var(--muted)}.tb b{font:600 9px system-ui;background:#1f4d3a;color:#b8f0d4;border-radius:3px;padding:0 4px}
+.sqlbox textarea{width:100%;min-height:70px;font:12.5px var(--mono);background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:6px;padding:8px;box-sizing:border-box;resize:vertical}
+.sqlac{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.sqlac small{color:var(--muted)}
+.grade{overflow:auto;max-height:260px;border:1px solid var(--line);border-radius:6px}.grade table{border-collapse:collapse;font:12px var(--mono);min-width:100%}
+.grade th,.grade td{border-bottom:1px solid var(--line);padding:3px 8px;text-align:left;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}.grade th{position:sticky;top:0;background:var(--soft)}
+.grade i{color:var(--muted)}.sqlerro{font:12.5px var(--mono);color:var(--bad);white-space:pre-wrap;padding:6px 2px}
+.btn.lk{padding:1px 6px;font-size:11px;margin-left:6px}
+.ck2{font:12px var(--mono);padding:6px 2px;border-bottom:1px solid var(--line);display:flex;gap:6px;flex-wrap:wrap;align-items:center}.ck2 small{color:var(--muted)}
+.ck{display:flex;gap:8px;padding:5px 2px;border-bottom:1px solid var(--line);align-items:baseline}
+.ck b{font-family:var(--mono);width:18px;flex:none}
+.ck.ok b{color:var(--ok)}.ck.nao b{color:var(--muted)}
+.ck small{display:block;color:var(--muted)}
+.prev{display:grid;grid-template-rows:auto 1fr;min-height:0;background:var(--surface)}
+.nav{display:flex;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line);background:var(--bg)}
+.nav .bt{border:1px solid var(--line);background:var(--surface);border-radius:6px;width:30px;height:30px;display:grid;place-items:center;padding:0}
+.end{flex:1;display:flex;align-items:center;border:1px solid var(--line);border-radius:999px;background:var(--surface);padding:0 10px;height:30px;gap:6px}
+.end span{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.end input{border:0;background:transparent;flex:1;font:13px var(--mono);outline:0;padding:0;min-width:60px}
+.titPag{font-size:12px;color:var(--muted);max-width:30%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rotas{display:flex;gap:4px;flex-wrap:wrap;padding:4px 8px;border-bottom:1px solid var(--line);background:var(--bg);font-size:12px}
+.rotas:empty{display:none}
+.rotas button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:1px 8px;font:12px var(--mono)}
+.rotas button[aria-current="true"]{border-color:var(--accent);color:var(--accent)}
+.quadro{position:relative;min-height:0;display:grid;grid-template-rows:auto 1fr;background:repeating-conic-gradient(var(--soft) 0 25%,var(--bg) 0 50%) 0 0/16px 16px}
+.quadro iframe{border:0;width:100%;height:100%;background:#fff;display:block;justify-self:center;transition:width .2s}
+.carregando{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:13px;background:var(--surface);z-index:2}
+.tamanhos{display:flex;gap:4px}
+.tamanhos button{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:2px 7px;font-size:11.5px;font-family:var(--mono)}
+.tamanhos button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.confirma{display:flex;gap:6px;align-items:center;font-size:12.5px}
+.rc{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:4px 0 8px;border-bottom:1px solid var(--line);font-size:12.5px}
+.rc select,.rc label{font-size:12.5px}
+.rc select{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:2px 6px}
+.rc label{display:flex;gap:4px;align-items:center}
+.rq{display:grid;grid-template-columns:52px 44px 1fr 56px;gap:6px;padding:4px 2px;border-bottom:1px solid var(--line);font:12px var(--mono);cursor:pointer;align-items:baseline}
+.rq:hover{background:var(--soft)}
+.rq .m{font-weight:600}.rq .u{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rq .t{text-align:right;color:var(--muted)}
+.rq .s2{color:var(--ok)}.rq .s4,.rq .s5,.rq .sx{color:var(--bad)}.rq .s3{color:var(--warn)}
+.rd{font:12px var(--mono);background:var(--soft);border-radius:6px;padding:8px;margin:2px 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+.rd b{font-family:var(--sans)}
+@media (max-width:820px){
+  .vistas{display:flex}
+  .corpo{grid-template-columns:1fr}
+  .lado{border-right:0}
+  .app[data-vista="codigo"] .prev,.app[data-vista="resultado"] .lado{display:none}
+  .painel{height:160px}
+  .tamanhos{display:none}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app" data-vista="codigo">
+  <div class="barra">
+    <div class="t" id="titulo">Playground <small>carregando…</small></div>
+    <div class="vistas" role="group" aria-label="Vista"><button data-vista="codigo" aria-pressed="true">Código</button><button data-vista="resultado" aria-pressed="false">Resultado</button></div>
+    <span class="est trab" id="est"><i></i><span>carregando</span></span>
+    <span id="acoes" style="display:flex;gap:6px;flex-wrap:wrap"></span>
+  </div>
+  <div class="corpo">
+    <section class="lado" aria-label="Editor">
+      <div><div class="abas" id="abas"></div><div class="novoBox" id="novoBox" hidden></div></div>
+      <div class="ed" id="ed"></div>
+      <div class="painel" id="painel">
+        <div class="pt" role="tablist">
+          <button data-p="prob" aria-pressed="true">Problemas<span class="cont" id="cProb">0</span></button>
+          <button data-p="cons" aria-pressed="false">Console<span class="cont" id="cCons">0</span></button>
+          <button data-p="rede" aria-pressed="false">Rede<span class="cont" id="cRede">0</span></button>
+          <button data-p="banco" aria-pressed="false" id="abaBanco" hidden>Banco<span class="cont" id="cBanco">·</span></button>
+          <button data-p="testes" aria-pressed="false" id="abaTestes" hidden>Testes<span class="cont" id="cTestes">·</span></button>
+          <button data-p="ver" aria-pressed="false" id="abaVer" hidden>Verificações<span class="cont" id="cVer">0</span></button>
+          <button class="esp" id="minPainel" title="Recolher painel" aria-label="Recolher painel">▾</button>
+        </div>
+        <div class="pc" id="pc"></div>
+      </div>
+    </section>
+    <section class="prev" aria-label="Resultado">
+      <div>
+        <div class="nav">
+          <button class="bt" id="voltar" title="Voltar" aria-label="Voltar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button>
+          <button class="bt" id="recarregar" title="Recarregar" aria-label="Recarregar"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+          <label class="end"><span>localhost:3000</span><input id="endereco" value="/" aria-label="Endereço" spellcheck="false" autocomplete="off"></label>
+          <span class="titPag" id="titPag"></span>
+          <div class="tamanhos" role="group" aria-label="Largura do preview"><button data-w="375">375</button><button data-w="768">768</button><button data-w="" aria-pressed="true">100%</button></div>
+        </div>
+        <div class="rotas" id="rotas"></div>
+      </div>
+      <div class="quadro"><div></div><iframe id="pv" title="Resultado" src="preview.html"></iframe><div class="carregando" id="carr">Preparando o React e o Tailwind…</div></div>
+    </section>
+  </div>
+</div>
+<script src="vendor/codemirror.js"></script>
+<script src="vendor/cm-modes.js"></script>
+<script src="../data/u1.js"></script>
+<script src="../data/u2.js"></script>
+<script src="../data/u3.js"></script>
+<script src="../data/u4.js"></script>
+<script src="../data/u5.js"></script>
+<script src="../data/u6.js"></script>
+<script src="../data/u7.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PAI = window.parent !== window ? window.parent : null;
+const avisaPai = m => { if (PAI) try { PAI.postMessage(Object.assign({ origem: 'play' }, m), '*'); } catch (e) {} };
+
+/* ---------- tema ---------- */
+function aplicaTema(t) { document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
+try { aplicaTema(PAI && PAI.document.documentElement.dataset.theme); } catch (e) { aplicaTema(); }
+
+/* ---------- o que abrir ---------- */
+const h = decodeURIComponent(location.hash.slice(1));
+const mh = h.match(/^(.+)-(oficina|desafio)$/);
+const MODS = window.MODS || [];
+let modulo = mh ? MODS.find(m => m.id === mh[1]) : null;
+const modo = modulo ? mh[2] : 'lab';
+const cfg = modulo ? (modo === 'oficina' ? modulo.oficina : modulo.desafio) : { arquivos: { 'app/page.tsx': 'export default function Page() {\n  return <h1 className="p-8 text-3xl font-bold">Olá, Next.js!</h1>;\n}\n' }, rota: '/' };
+const checks = modulo ? (modo === 'oficina' ? modulo.pratica : modulo.desafio.req).map((x, i) => ({ id: i, t: x.t, src: x.check ? x.check.toString() : null })).filter(c => c.src) : [];
+const CHAVE = 'oficina-next-profjon-play-' + (modulo ? modulo.id + '-' + modo : 'lab');
+
+let arquivos = {}, atual = null;
+function guardar() { try { localStorage.setItem(CHAVE, JSON.stringify({ arquivos, atual })); } catch (e) {} }
+function inicial() { arquivos = Object.assign({}, cfg.arquivos); atual = cfg.abrir || Object.keys(arquivos).find(a => /page\.tsx$/.test(a)) || Object.keys(arquivos)[0]; }
+try { const s = JSON.parse(localStorage.getItem(CHAVE) || 'null'); if (s && s.arquivos && Object.keys(s.arquivos).length) { arquivos = s.arquivos; atual = s.atual in arquivos ? s.atual : Object.keys(arquivos)[0]; } else inicial(); } catch (e) { inicial(); }
+
+$('#titulo').innerHTML = modulo
+  ? `${modo === 'oficina' ? 'Oficina guiada' : 'Desafio'} <small>Aula ${String(modulo.n).padStart(2, '0')} · ${esc(modulo.titulo)}</small>`
+  : 'Laboratório <small>exemplo livre</small>';
+
+/* ---------- ações ---------- */
+let confirmando = null;
+function desenhaAcoes() {
+  const a = $('#acoes');
+  if (confirmando) {
+    a.innerHTML = `<span class="confirma">${esc(confirmando.txt)}<button class="btn" id="cNao">Cancelar</button><button class="btn perigo" id="cSim">${esc(confirmando.ok)}</button></span>`;
+    $('#cNao').onclick = () => { confirmando = null; desenhaAcoes(); };
+    $('#cSim').onclick = () => { const f = confirmando.f; confirmando = null; f(); desenhaAcoes(); };
+    return;
+  }
+  a.innerHTML = `<button class="btn" id="bRest" title="Voltar ao código inicial">Restaurar</button>${cfg.sol ? `<button class="btn" id="bSol">${modo === 'desafio' ? 'Gabarito' : 'Ver resolução'}</button>` : ''}`;
+  $('#bRest').onclick = () => { confirmando = { txt: 'Apagar suas alterações?', ok: 'Restaurar', f: () => { inicial(); trocaArquivo(atual, true); compilar(); } }; desenhaAcoes(); };
+  if (cfg.sol) $('#bSol').onclick = () => { confirmando = { txt: 'Trocar seu código pela resolução?', ok: 'Mostrar', f: () => { arquivos = Object.assign({}, cfg.sol); atual = Object.keys(cfg.sol).find(x => x === atual) || cfg.abrir || Object.keys(cfg.sol)[0]; trocaArquivo(atual, true); compilar(); guardar(); } }; desenhaAcoes(); };
+}
+desenhaAcoes();
+
+/* ---------- editor ---------- */
+const cm = CodeMirror($('#ed'), {
+  value: '', theme: 'of', lineNumbers: true, tabSize: 2, indentUnit: 2, indentWithTabs: false, lineWrapping: false,
+  autoCloseBrackets: true, matchBrackets: true,
+  mode: { name: 'jsx', base: { name: 'javascript', typescript: true } },
+  extraKeys: { 'Ctrl-/': 'toggleComment', 'Cmd-/': 'toggleComment', Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('  ', 'end') }
+});
+const docs = {};
+function modoDe(a) { if (/(^|\/)\.env/.test(a)) return 'text/plain'; if (/\.svg$/.test(a)) return 'xml'; if (/\.sql$/.test(a)) return 'text/x-pgsql'; if (/\.(md|ya?ml|json)$/.test(a)) return /\.json$/.test(a) ? { name: 'javascript', json: true } : 'text/plain'; return /\.css$/.test(a) ? 'css' : { name: 'jsx', base: { name: 'javascript', typescript: /\.tsx?$/.test(a) } }; }
+function trocaArquivo(a, recriar) {
+  if (recriar) for (const k in docs) delete docs[k];
+  atual = a;
+  if (!docs[a]) { docs[a] = CodeMirror.Doc(arquivos[a] || '', modoDe(a)); }
+  cm.swapDoc(docs[a]);
+  desenhaAbas(); marcaErros(); guardar();
+  setTimeout(() => cm.refresh(), 0);
+}
+let tEdit = null;
+cm.on('change', () => {
+  arquivos[atual] = cm.getValue();
+  clearTimeout(tEdit); tEdit = setTimeout(() => { guardar(); compilar(); }, 550);
+  est('trab', 'editando');
+});
+
+let apagando = null;
+function ordem(a) { return (a.startsWith('app/') ? 0 : 1) + (/layout\./.test(a) ? '0' : '1') + a; }
+function desenhaAbas() {
+  const nomes = Object.keys(arquivos).sort((a, b) => ordem(a) < ordem(b) ? -1 : 1);
+  const comErro = new Set(diags.filter(d => d.cat === 'erro').map(d => d.arq));
+  $('#abas').innerHTML = nomes.map(a => `<button class="arq ${comErro.has(a) ? 'err' : ''}" data-a="${esc(a)}" ${a === atual ? 'aria-current="true"' : ''} title="${esc(a)}">${esc(a)}${nomes.length > 1 ? `<span class="x" data-x="${esc(a)}" title="Apagar arquivo">×</span>` : ''}</button>`).join('') + `<button class="novo" id="novo" title="Novo arquivo" aria-label="Novo arquivo">+</button>`;
+  $('#abas').querySelectorAll('.arq').forEach(b => b.onclick = e => {
+    if (e.target.dataset.x) { apagando = e.target.dataset.x; caixaNovo(); return; }
+    trocaArquivo(b.dataset.a);
+  });
+  $('#novo').onclick = () => { apagando = null; caixaNovo(true); };
+}
+function caixaNovo(abrir) {
+  const box = $('#novoBox');
+  if (apagando) {
+    box.hidden = false;
+    box.innerHTML = `<span>Apagar <b style="color:#e6edf3">${esc(apagando)}</b>?</span><button class="btn" id="nNao">Cancelar</button><button class="btn perigo" id="nSim">Apagar</button>`;
+    $('#nNao').onclick = () => { apagando = null; box.hidden = true; };
+    $('#nSim').onclick = () => { delete arquivos[apagando]; delete docs[apagando]; if (atual === apagando) atual = Object.keys(arquivos)[0]; apagando = null; box.hidden = true; trocaArquivo(atual); compilar(); };
+    return;
+  }
+  if (!abrir) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<input id="nNome" placeholder="components/ui/Botao.tsx" aria-label="Caminho do novo arquivo" spellcheck="false"><button class="btn" id="nCriar">Criar</button><button class="btn" id="nFechar">Fechar</button><span id="nMsg">Use pastas como no projeto: app/, components/, types/, lib/.</span>`;
+  const inp = $('#nNome'); inp.focus();
+  const criar = () => {
+    let n = inp.value.trim().replace(/^\/+|^src\//, '');
+    if (!/^[\w\-\[\]().@/]+\.(tsx|ts|jsx|js|css)$/.test(n) && !/^\.env(\.local|\.development)?$/.test(n) && !/^[\w\-/.]+\.(sql|md|ya?ml|json|svg)$/.test(n)) { $('#nMsg').textContent = 'Nome inválido. Use .tsx, .ts, .css, .sql, .md, .yml, .json ou .svg (ou crie .env.local).'; return; }
+    if (n in arquivos) { $('#nMsg').textContent = 'Esse arquivo já existe.'; return; }
+    arquivos[n] = /\.tsx$/.test(n) ? `export default function ${(n.split('/').pop().split('.')[0].replace(/[^A-Za-z0-9]/g, '') || 'Componente').replace(/^./, c => c.toUpperCase())}() {\n  return <div></div>;\n}\n` : '';
+    box.hidden = true; trocaArquivo(n); compilar();
+  };
+  $('#nCriar').onclick = criar; inp.onkeydown = e => { if (e.key === 'Enter') criar(); if (e.key === 'Escape') box.hidden = true; };
+  $('#nFechar').onclick = () => { box.hidden = true; };
+}
+
+/* ---------- estado ---------- */
+function est(cls, txt) { const e = $('#est'); e.className = 'est ' + cls; e.querySelector('span').textContent = txt; }
+
+/* ---------- painel ---------- */
+let diags = [], sintaxe = [], logs = [], resVer = [], aba = 'prob';
+function desenhaPainel() {
+  const todos = dedup([...sintaxe, ...diags]);
+  const nErr = todos.filter(d => d.cat === 'erro').length;
+  $('#cProb').textContent = todos.length; $('#cProb').className = 'cont' + (nErr ? ' r' : '');
+  $('#cCons').textContent = logs.length; $('#cCons').className = 'cont' + (logs.some(l => l.nivel === 'error') ? ' r' : '');
+  $('#cRede').textContent = rede.filter(e => !e.verif).length; $('#cRede').className = 'cont' + (rede.some(e => !e.verif && (e.erro || e.status >= 400)) ? ' r' : '');
+  $('#abaVer').hidden = !checks.length;
+  $('#abaBanco').hidden = !usaBanco();
+  const temTestes = Object.keys(arquivos).some(a => /\.(test|spec)\.(ts|tsx)$/.test(a));
+  $('#abaTestes').hidden = !temTestes;
+  const okT = testes.res ? testes.res.filter(r => r.ok).length : 0;
+  $('#cTestes').textContent = testes.res ? `${okT}/${testes.res.length}` : '·'; $('#cTestes').className = 'cont' + (testes.res ? (okT === testes.res.length ? ' g' : ' r') : ''); $('#cBanco').textContent = banco.tabelas.length || '·';
+  const okV = resVer.filter(r => r.ok).length;
+  $('#cVer').textContent = `${okV}/${checks.length}`; $('#cVer').className = 'cont' + (checks.length && okV === checks.length ? ' g' : '');
+  document.querySelectorAll('.pt [data-p]').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === aba));
+  const pc = $('#pc');
+  if (aba === 'prob') {
+    pc.innerHTML = todos.length ? todos.map((d, i) => `<div class="dg ${d.cat}" data-i="${i}"><span class="ic">${d.cat === 'erro' ? '✕' : '!'}</span><span class="pos">${esc(d.arq)}:${d.linha}:${d.col}</span><span class="msg">${esc(d.msg)}${d.codigo ? ` <span class="pos">ts(${d.codigo})</span>` : ''}</span></div>`).join('') : `<div class="vazio">${tiposOk ? 'Nenhum problema. O TypeScript não encontrou erros.' : 'Carregando a checagem de tipos…'}</div>`;
+    pc.querySelectorAll('.dg').forEach(el => el.onclick = () => { const d = todos[+el.dataset.i]; if (d.arq in arquivos) { if (d.arq !== atual) trocaArquivo(d.arq); cm.focus(); cm.setCursor({ line: Math.max(0, d.linha - 1), ch: Math.max(0, d.col - 1) }); abrirVista('codigo'); } });
+  } else if (aba === 'cons') {
+    pc.innerHTML = logs.length ? logs.map(l => `<div class="cl ${l.nivel}${l.servidor ? ' srv' : ''}">${l.servidor ? '<span class="lado" title="Saiu no terminal do servidor (npm run dev), não no navegador">servidor</span>' : ''}${l.email ? '<span class="lado acao">e-mail</span>' : ''}${esc(l.txt)}${l.link ? ` <button class="btn lk" data-link="${esc(l.link)}">Abrir o link</button>` : ''}</div>`).join('') + '<div style="padding-top:6px"><button class="btn" id="limpaCons">Limpar</button></div>' : '<div class="vazio">Nada no console. Use console.log() no seu componente para ver valores aqui.</div>';
+    const lc = $('#limpaCons'); if (lc) lc.onclick = () => { logs = []; desenhaPainel(); };
+    pc.querySelectorAll('[data-link]').forEach(b => b.onclick = () => pv().postMessage({ tipo: 'navegar', rota: b.dataset.link }, '*'));
+  } else if (aba === 'testes') {
+    const r = testes.res;
+    const grupos = {};
+    (r || []).forEach(x => { (grupos[x.arq] = grupos[x.arq] || []).push(x); });
+    pc.innerHTML = `<div class="sqlac"><button class="btn pri" id="tRodar">${testes.rodando ? 'Rodando…' : 'Rodar os testes'}</button><small>Arquivos <code>*.test.ts</code> rodam como no Vitest; <code>e2e/*.spec.ts</code>, como no Playwright, clicando no preview.</small></div>` +
+      (r ? Object.entries(grupos).map(([arq, l]) => `<div class="tg"><b>${esc(arq)}</b> <small>${l.filter(x => x.ok).length}/${l.length}</small>${l.map(x => `<div class="ck ${x.ok ? 'ok' : 'nao'}"><b>${x.pulado ? '–' : x.ok ? '✓' : '✕'}</b><span>${esc(x.nome)} <small>${x.ms} ms</small>${x.erro ? `<small>${esc(x.erro)}</small>` : ''}</span></div>`).join('')}</div>`).join('') : '<div class="vazio">Clique em "Rodar os testes".</div>');
+    $('#tRodar').onclick = () => { if (testes.rodando) return; testes.rodando = true; desenhaPainel(); pv().postMessage({ tipo: 'testes' }, '*'); };
+  } else if (aba === 'banco') {
+    const t = banco.tabelas;
+    const arqAberto = /\.sql$/.test(atual) ? atual : null;
+    pc.innerHTML = `<div class="bk">${banco.estado ? `<div class="vazio">${esc(banco.estado)}</div>` : ''}
+      <div class="tbs">${t.length ? t.map((x, i) => `<button class="tb" data-t="${i}" aria-pressed="${banco.sel === i}">${esc((x.esquema === 'auth' ? 'auth.' : '') + x.nome)}<small>${x.linhas == null ? '' : x.linhas}</small>${x.rls ? '<b title="Row Level Security ativado">RLS</b>' : ''}${x.visao ? '<b title="view">view</b>' : ''}</button>`).join('') : '<span class="vazio">Nenhuma tabela ainda. As migrations em <code>supabase/migrations/</code> e o <code>supabase/seed.sql</code> rodam a cada mudança.</span>'}<button class="btn" id="bAtual" title="Recarregar a lista">↻</button></div>
+      <div class="sqlbox"><textarea id="bSql" spellcheck="false" aria-label="SQL">${esc(banco.sqlTxt)}</textarea><div class="sqlac"><button class="btn pri" id="bExec">Executar (Ctrl+Enter)</button>${arqAberto ? `<button class="btn" id="bArq">Executar ${esc(arqAberto.split('/').pop())}</button>` : ''}<small>Roda como <b>postgres</b> (superusuário, sem RLS), como o SQL Editor do Supabase Studio.</small></div></div>
+      ${gradeSql(banco.res)}</div>`;
+    pc.querySelectorAll('.tb').forEach(b => b.onclick = async () => { banco.sel = +b.dataset.t; const x = t[banco.sel]; banco.sqlTxt = `select * from ${x.esquema === 'auth' ? 'auth.' : ''}${x.nome} limit 50;`; banco.res = await pedirSql(banco.sqlTxt); desenhaPainel(); });
+    const rodar = async txt => { banco.sqlTxt = txt; banco.res = { campos: [], linhas: [], afetadas: null, erro: null }; banco.res = await pedirSql(txt); atualizaTabelas(); desenhaPainel(); };
+    $('#bExec').onclick = () => rodar($('#bSql').value);
+    $('#bSql').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); rodar($('#bSql').value); } };
+    $('#bSql').oninput = e => { banco.sqlTxt = e.target.value; };
+    if ($('#bArq')) $('#bArq').onclick = () => rodar(arquivos[arqAberto]);
+    $('#bAtual').onclick = atualizaTabelas;
+  } else if (aba === 'rede') {
+    const vis = rede.filter(e => !e.verif);
+    pc.innerHTML = `<div class="rc"><label>Latência <select id="rLat"><option value="0">sem atraso</option><option value="400">normal (400 ms)</option><option value="1500">lenta (1,5 s)</option><option value="4000">muito lenta (4 s)</option></select></label>
+      <label><input type="checkbox" id="rFora"> API do Portal fora do ar (503)</label><label><input type="checkbox" id="rSem"> Sem internet</label>
+      <button class="btn" id="rBanco" title="Volta os dados da API simulada ao estado inicial">Restaurar banco</button><button class="btn" id="rLimpa">Limpar</button></div>` +
+      (cookiesPv.length ? `<div class="ck2">Cookies: ${cookiesPv.map(c => `<code>${esc(c.nome)}=${esc(c.valor.length > 24 ? c.valor.slice(0, 24) + '…' : c.valor)}</code>${c.httpOnly ? '<small>httpOnly</small>' : ''}`).join(' ')} <button class="btn" id="rCook">Apagar cookies</button></div>` : '') +
+      (vis.length ? vis.slice().reverse().map(e => { const st = e.erro ? (e.erro === 'Cancelada' ? 'cancelada' : 'falhou') : (e.status == null ? '…' : e.status); const cl = e.erro ? 'sx' : 's' + String(e.status || '').charAt(0); return `<div class="rq${e.servidor ? ' srv' : ''}" data-r="${e.id}"><span class="m">${esc(e.metodo)}</span><span class="${cl}">${esc(st)}</span><span class="u" title="${esc(e.url)}">${e.servidor ? '<span class="lado" title="Requisição feita pelo servidor Next: no navegador de verdade ela não aparece no DevTools">servidor</span>' : ''}${e.acao ? '<span class="lado acao" title="Chamada de Server Action">action ' + esc(e.acao) + '</span>' : ''}${esc(e.url.replace(/^https?:\/\//, ''))}</span><span class="t">${e.ms == null ? '' : e.ms + ' ms'}</span></div>${redeAberta === e.id ? detalheRede(e) : ''}`; }).join('') : '<div class="vazio">Nenhuma requisição ainda. A API simulada do Portal responde em <code>http://localhost:3001</code> (alunos, turmas, disciplinas, cursos, avisos, matriculas, notas). Também respondem <code>viacep.com.br</code>, <code>brasilapi.com.br</code>, <code>api.mensageria.dev</code> (só pelo servidor) e o seu próprio Next em <code>http://localhost:3000</code> (Route Handlers).</div>');
+    $('#rLat').value = String(redeCfg.latencia); $('#rFora').checked = redeCfg.fora; $('#rSem').checked = redeCfg.semInternet;
+    $('#rLat').onchange = e => { redeCfg.latencia = +e.target.value; enviaCfg(); };
+    $('#rFora').onchange = e => { redeCfg.fora = e.target.checked; enviaCfg(); };
+    $('#rSem').onchange = e => { redeCfg.semInternet = e.target.checked; enviaCfg(); };
+    $('#rBanco').onclick = () => { pv().postMessage({ tipo: 'rede-banco' }, '*'); compilar(); };
+    $('#rLimpa').onclick = () => { rede = []; desenhaPainel(); };
+    if ($('#rCook')) $('#rCook').onclick = () => { pv().postMessage({ tipo: 'limpar-cookies' }, '*'); };
+    pc.querySelectorAll('.rq').forEach(el => el.onclick = () => { redeAberta = redeAberta === +el.dataset.r ? null : +el.dataset.r; desenhaPainel(); });
+  } else {
+    pc.innerHTML = checks.map(c => { const r = resVer.find(x => x.id === c.id); return `<div class="ck ${r && r.ok ? 'ok' : 'nao'}"><b>${r && r.ok ? '✓' : '○'}</b><span>${esc(c.t)}${r && !r.ok && r.nota ? `<small>${esc(r.nota)}</small>` : ''}</span></div>`; }).join('');
+  }
+}
+function bonito(t) { if (t == null || t === '') return '(vazio)'; try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return String(t); } }
+function detalheRede(e) {
+  const h = o => Object.entries(o || {}).map(([k, v]) => k + ': ' + v).join('\n') || '(nenhum)';
+  return `<div class="rd">${e.sql ? `<b>SQL executado no PostgreSQL</b>\n${esc(e.sql)}\n\n` : ''}<b>Requisição</b>\n${esc(e.metodo + ' ' + e.url)}\n${esc(h(e.reqHeaders))}${e.reqCorpo ? '\n\n' + esc(bonito(e.reqCorpo)) : ''}\n\n<b>Resposta</b>${e.erro ? '\n' + esc(e.erro) : '\n' + esc(String(e.status)) + '\n' + esc(h(e.resHeaders)) + '\n\n' + esc(bonito(e.resCorpo))}</div>`;
+}
+function enviaCfg() { try { pv().postMessage({ tipo: 'rede-config', cfg: redeCfg }, '*'); } catch (e) {} }
+let rede = [], redeAberta = null;
+const redeCfg = { latencia: 400, fora: false, semInternet: false };
+function dedup(l) { const vis = new Set(); return l.filter(d => { const k = d.arq + d.linha + d.col + d.msg; if (vis.has(k)) return false; vis.add(k); return true; }); }
+document.querySelectorAll('.pt [data-p]').forEach(b => b.onclick = () => { aba = b.dataset.p; $('#painel').classList.remove('min'); if (aba === 'banco') atualizaTabelas(); desenhaPainel(); });
+$('#minPainel').onclick = () => { const p = $('#painel'); p.classList.toggle('min'); $('#minPainel').textContent = p.classList.contains('min') ? '▴' : '▾'; setTimeout(() => cm.refresh(), 0); };
+let marcas = [];
+function marcaErros() {
+  marcas.forEach(l => cm.removeLineClass(l, 'wrap', 'linhaErro')); marcas = [];
+  for (const d of dedup([...sintaxe, ...diags])) if (d.arq === atual && d.cat === 'erro' && d.linha) { const l = cm.getLineHandle(d.linha - 1); if (l) { cm.addLineClass(l, 'wrap', 'linhaErro'); marcas.push(l); } }
+}
+
+function lerEnv() {
+  const env = {};
+  for (const a of ['.env', '.env.development', '.env.local']) {
+    if (!(a in arquivos)) continue;
+    for (const l of arquivos[a].split('\n')) { const m = l.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/); if (m && !/^\s*#/.test(l)) env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); }
+  }
+  return env;
+}
+let cookiesPv = [];
+const testes = { res: null, rodando: false };
+function arquivosSql() {
+  const mig = Object.keys(arquivos).filter(a => /^supabase\/migrations\/[^/]+\.sql$/.test(a)).sort();
+  if ('supabase/seed.sql' in arquivos) mig.push('supabase/seed.sql');
+  return mig.map(a => ({ arq: a, sql: arquivos[a] }));
+}
+const usaBanco = () => Object.keys(arquivos).some(a => /\.sql$/.test(a)) || Object.values(arquivos).some(t => /@supabase\//.test(t));
+let banco = { tabelas: [], sel: null, linhas: null, sqlTxt: 'select * from ', res: null, estado: '' };
+let idSql = 0; const esperaSql = {};
+function pedirSql(sql) { const id = ++idSql; return new Promise(ok => { esperaSql[id] = ok; pv().postMessage({ tipo: 'sql', id, sql }, '*'); setTimeout(() => { if (esperaSql[id]) { delete esperaSql[id]; ok({ erro: 'O banco não respondeu.' }); } }, 15000); }); }
+function atualizaTabelas() { pv().postMessage({ tipo: 'banco-tabelas' }, '*'); }
+function gradeSql(r) {
+  if (!r) return '';
+  if (r.erro) return `<div class="sqlerro">${esc(r.erro)}</div>`;
+  if (!r.campos || !r.campos.length) return `<div class="vazio">Comando executado${r.afetadas != null ? ` (${r.afetadas} linha${r.afetadas === 1 ? '' : 's'} afetada${r.afetadas === 1 ? '' : 's'})` : ''}.</div>`;
+  const cel = v => v === null ? '<i>null</i>' : esc(typeof v === 'object' ? JSON.stringify(v) : String(v));
+  return `<div class="grade"><table><tr>${r.campos.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${r.linhas.slice(0, 200).map(l => `<tr>${r.campos.map(c => `<td>${cel(l[c])}</td>`).join('')}</tr>`).join('')}</table>${r.linhas.length > 200 ? '<div class="vazio">… só as 200 primeiras linhas.</div>' : ''}${!r.linhas.length ? '<div class="vazio">Nenhuma linha.</div>' : ''}</div>`;
+}
+/* ---------- compilação ---------- */
+const worker = new Worker('ts-worker.js');
+let tiposOk = false, pvPronto = false, idC = 0, pendente = null;
+function compilar() {
+  const id = ++idC;
+  est('trab', 'compilando');
+  worker.postMessage({ tipo: 'compilar', id, arquivos });
+}
+worker.onmessage = ev => {
+  const m = ev.data;
+  if (m.id !== idC && m.tipo !== 'aviso') return;
+  if (m.tipo === 'js') {
+    sintaxe = m.sintaxe;
+    const css = {}; for (const [a, t] of Object.entries(arquivos)) if (/\.css$/.test(a)) css[a] = t;
+    pendente = { tipo: 'executar', js: m.js, css, rota: rotaAtual, env: lerEnv(), sql: arquivosSql(), svgs: Object.fromEntries(Object.entries(arquivos).filter(([a]) => /\.svg$/.test(a))) };
+    if (pvPronto) { logs = []; rede = []; pv().postMessage(pendente); pendente = null; }
+    desenhaPainel(); marcaErros(); desenhaAbas();
+  } else if (m.tipo === 'diags') {
+    tiposOk = true; diags = m.diags;
+    const n = dedup([...sintaxe, ...diags]).filter(d => d.cat === 'erro').length;
+    est(n ? 'erro' : 'ok', n ? `${n} erro${n > 1 ? 's' : ''} de tipo` : 'sem erros');
+    desenhaPainel(); marcaErros(); desenhaAbas(); agendaVer();
+  } else if (m.tipo === 'aviso') { logs.push({ nivel: 'warn', txt: m.msg }); desenhaPainel(); }
+};
+
+/* ---------- preview ---------- */
+const pv = () => $('#pv').contentWindow;
+let rotaAtual = cfg.rota || '/';
+window.addEventListener('message', ev => {
+  const m = ev.data || {};
+  if (m.origem === 'preview') {
+    if (m.tipo === 'carregado') { enviaCfg(); pvPronto = true; $('#carr').hidden = true; if (pendente) { pv().postMessage(pendente); pendente = null; } }
+    else if (m.tipo === 'console') { logs.push(m); if (logs.length > 200) logs.shift(); desenhaPainel(); }
+    else if (m.tipo === 'erro') { logs.push({ nivel: 'error', txt: m.titulo + ': ' + m.msg }); est('erro', 'erro ao executar'); desenhaPainel(); }
+    else if (m.tipo === 'rota') { rotaAtual = m.rota; $('#endereco').value = m.rota; desenhaRotas(); }
+    else if (m.tipo === 'tituloPag') { $('#titPag').textContent = m.titulo || ''; }
+    else if (m.tipo === 'pronto') { rotaAtual = m.rota; $('#endereco').value = m.rota; $('#titPag').textContent = m.titulo || ''; rotasConhecidas = m.rotas; desenhaRotas(); if (usaBanco()) atualizaTabelas(); if (tiposOk) { const n = dedup([...sintaxe, ...diags]).filter(d => d.cat === 'erro').length; est(n ? 'erro' : 'ok', n ? `${n} erro${n > 1 ? 's' : ''} de tipo` : 'sem erros'); } agendaVer(); }
+    else if (m.tipo === 'verificado') { if (m.id === idV) { resVer = m.res; desenhaPainel(); avisaPai({ tipo: 'verificado', mod: modulo && modulo.id, modo, res: resVer }); } }
+    else if (m.tipo === 'rede') { if (!m.entrada.verif) { const i = rede.findIndex(x => x.id === m.entrada.id); if (i >= 0) rede[i] = m.entrada; else { rede.push(m.entrada); if (rede.length > 200) rede.shift(); } if (aba === 'rede' || true) desenhaPainel(); } }
+    else if (m.tipo === 'testes-res') { testes.res = m.res; testes.rodando = false; desenhaPainel(); }
+    else if (m.tipo === 'sql-res') { const f = esperaSql[m.id]; if (f) { delete esperaSql[m.id]; f(m.res); } }
+    else if (m.tipo === 'banco-tabelas') { banco.tabelas = m.lista || []; if (banco.sel != null && banco.sel >= banco.tabelas.length) banco.sel = null; desenhaPainel(); }
+    else if (m.tipo === 'banco-estado') { banco.estado = m.txt || ''; if (m.txt) est('trab', m.txt.replace(/…$/, '').toLowerCase()); else if (tiposOk) { const n = dedup([...sintaxe, ...diags]).filter(d => d.cat === 'erro').length; est(n ? 'erro' : 'ok', n ? `${n} erro${n > 1 ? 's' : ''} de tipo` : 'sem erros'); } if (aba === 'banco') desenhaPainel(); }
+    else if (m.tipo === 'cookies') { cookiesPv = m.lista; if (aba === 'rede') desenhaPainel(); }
+    else if (m.tipo === 'externo') { logs.push({ nivel: 'info', txt: 'Link externo (não abre no playground): ' + m.href }); desenhaPainel(); }
+    else if (m.tipo === 'largura') { $('#pv').style.width = m.w ? m.w + 'px' : '100%'; }
+  } else if (m.tipo === 'tema') { aplicaTema(m.tema); }
+  else if (m.tipo === 'carregar' && modo === 'lab') {
+    arquivos = Object.assign({}, m.arquivos); atual = m.abrir || Object.keys(arquivos).find(a => /page\.tsx$/.test(a)) || Object.keys(arquivos)[0]; rotaAtual = m.rota || '/';
+    if (m.titulo) $('#titulo').innerHTML = `Laboratório <small>${esc(m.titulo)}</small>`;
+    trocaArquivo(atual, true); compilar();
+  }
+});
+let rotasConhecidas = [];
+function desenhaRotas() {
+  const r = [...new Set(rotasConhecidas)].sort();
+  $('#rotas').innerHTML = r.length > 1 ? '<span style="color:var(--muted)">Rotas:</span>' + r.map(x => `<button data-r="${esc(x)}" ${x === rotaAtual.split('?')[0] ? 'aria-current="true"' : ''}>${esc(x)}</button>`).join('') : '';
+  $('#rotas').querySelectorAll('[data-r]').forEach(b => b.onclick = () => pv().postMessage({ tipo: 'navegar', rota: b.dataset.r.replace(/\[\.\.\.[^\]]+\]/g, 'a/b').replace(/\[[^\]]+\]/g, '1') }));
+}
+$('#endereco').onkeydown = e => { if (e.key === 'Enter') { let v = e.target.value.trim() || '/'; if (!v.startsWith('/')) v = '/' + v; pv().postMessage({ tipo: 'navegar', rota: v }); } };
+$('#voltar').onclick = () => pv().postMessage({ tipo: 'voltar' });
+$('#recarregar').onclick = () => compilar();
+document.querySelectorAll('.tamanhos button').forEach(b => b.onclick = () => { document.querySelectorAll('.tamanhos button').forEach(x => x.setAttribute('aria-pressed', x === b)); $('#pv').style.width = b.dataset.w ? b.dataset.w + 'px' : '100%'; });
+
+/* ---------- verificações ---------- */
+let tVer = null, idV = 0;
+function agendaVer() {
+  if (!checks.length || !pvPronto) return;
+  clearTimeout(tVer);
+  tVer = setTimeout(() => { idV++; pv().postMessage({ tipo: 'verificar', id: idV, checks: checks.map(c => ({ id: c.id, src: c.src })), arquivos, diags: dedup([...sintaxe, ...diags]) }); }, 350);
+}
+
+/* ---------- vistas no celular ---------- */
+function abrirVista(v) { $('#app').dataset.vista = v; document.querySelectorAll('.vistas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.vista === v)); setTimeout(() => cm.refresh(), 0); }
+document.querySelectorAll('.vistas button').forEach(b => b.onclick = () => abrirVista(b.dataset.vista));
+
+trocaArquivo(atual);
+desenhaPainel();
+compilar();
+// o preview pode ter carregado antes deste script: pergunte
+try { if (pv().__pronto) { pvPronto = true; $('#carr').hidden = true; } else pv().postMessage({ tipo: 'ola' }, '*'); } catch (e) {}
+if (modo === 'lab') avisaPai({ tipo: 'labPronto' });
+}
+</script>
+</body>
+</html>

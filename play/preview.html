@@ -1,0 +1,1372 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preview</title>
+<style>
+  html,body{margin:0;min-height:100%}
+  #__erro{position:fixed;inset:0;z-index:99999;background:#1b0d0f;color:#ffd7d5;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:18px 20px;overflow:auto;white-space:pre-wrap}
+  #__erro b{display:block;color:#ff8a80;font:600 15px system-ui,sans-serif;margin-bottom:8px}
+  #__erro small{display:block;color:#c9a5a3;font:12.5px system-ui,sans-serif;margin-top:12px}
+  #__404{font:15px system-ui,sans-serif;padding:40px;text-align:center;color:#555}
+  #__404 h1{font-size:44px;margin:0}
+</style>
+<script>window.process = { env: { NODE_ENV: "development", NEXT_PUBLIC_API_URL: "http://localhost:3001" } };</script>
+<script src="rede.js"></script>
+<script src="banco.js"></script>
+<script src="supabase.js"></script>
+<script src="vendor/runtime.js"></script>
+<script src="vendor/tailwind.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script>
+{
+const RT = window.__RT;
+const R = RT.react;
+const enviar = m => { try { parent.postMessage(Object.assign({ origem: 'preview' }, m), '*'); } catch (e) {} };
+
+/* ---- console capturado ---- */
+for (const nivel of ['log', 'info', 'warn', 'error']) {
+  const orig = console[nivel].bind(console);
+  console[nivel] = (...a) => {
+    orig(...a);
+    let txt = a.map(x => { if (typeof x === 'string') return x; if (x === undefined) return 'undefined'; try { return JSON.stringify(x, null, 1); } catch (e) { return String(x); } }).join(' ');
+    if (nivel === 'error' && /^Warning: |validateDOMNesting|In HTML, <(html|body)>/.test(txt) && /html|body/.test(txt)) return;
+    if (nivel === 'error' && /The above error occurred in the/.test(txt)) return;
+    if (nivel === 'error' && /Encountered a script tag while rendering/.test(txt)) return; // script do next-themes: no Next de verdade ele vem no HTML do servidor
+    txt = txt.replace(/%s/g, () => '').slice(0, 2000);
+    enviar({ tipo: 'console', nivel, txt });
+  };
+}
+
+/* ---- jsx: <html>/<body>/<head> viram divs, para o layout raiz funcionar dentro do preview ---- */
+const J = RT['react/jsx-runtime'];
+const troca = t => t === 'html' ? 'div' : t === 'body' ? 'div' : t;
+function ajusta(type, props) {
+  if (type === 'head') return [R.Fragment, {}];
+  if (type === 'html' || type === 'body') {
+    const p = Object.assign({}, props, { 'data-tag': type });
+    delete p.lang; delete p.suppressHydrationWarning;
+    if (type === 'body') p.style = Object.assign({ minHeight: '100vh' }, p.style || {});
+    return [troca(type), p];
+  }
+  return [type, props];
+}
+const ehAsync = t => typeof t === 'function' && t.constructor && t.constructor.name === 'AsyncFunction';
+const JSXR = {
+  Fragment: J.Fragment,
+  jsx: (t, p, k) => { if (ehAsync(t)) t = comoComponente(t, false, true); const [a, b] = ajusta(t, p); return J.jsx(a, b, k); },
+  jsxs: (t, p, k) => { if (ehAsync(t)) t = comoComponente(t, false, true); const [a, b] = ajusta(t, p); return J.jsxs(a, b, k); },
+  jsxDEV: (t, p, k) => { if (ehAsync(t)) t = comoComponente(t, false, true); const [a, b] = ajusta(t, p); return J.jsx(a, b, k); }
+};
+
+/* ---- roteador simulado do App Router ---- */
+let rota = '/', ouvintes = new Set(), historico = ['/'], rotaRender = null, respostaProxy = null, navSuave = false, rotaAntesNav = '/', fundoInter = null;
+function navegar(href, substituir, profundidade, suave) {
+  if (typeof href === 'object' && href) href = (href.pathname || '/') + (href.query ? '?' + new URLSearchParams(href.query) : '');
+  href = String(href || '/');
+  if (/^https?:\/\/localhost:3000/.test(href)) href = href.replace(/^https?:\/\/localhost:3000/, '') || '/';
+  if (/^https?:/.test(href)) { enviar({ tipo: 'externo', href }); return Promise.resolve(); }
+  if (!href.startsWith('/')) href = '/' + href;
+  return resolverRota(href).then(({ href: h2, r }) => {
+    href = h2;
+    if (substituir) historico[historico.length - 1] = href; else historico.push(href);
+    rotaAntesNav = rota; navSuave = !!suave;
+    rota = href; rotaRender = r.render || null; respostaProxy = r.resposta || null; versaoNav++;
+    ouvintes.forEach(f => f()); enviar({ tipo: 'rota', rota }); setTimeout(() => enviar({ tipo: 'tituloPag', titulo: tituloDaPagina() }), 60);
+    window.scrollTo(0, 0);
+  });
+}
+function useRota() { const [, f] = R.useState(0); const visto = rota; R.useEffect(() => { const g = () => f(x => x + 1); ouvintes.add(g); if (rota !== visto) g(); return () => ouvintes.delete(g); }, []); return rota; }
+const caminho = () => rota.split('?')[0].split('#')[0];
+const caminhoRender = () => (rotaRender || rota).split('?')[0].split('#')[0];
+let paramsAtuais = {};
+
+const Link = R.forwardRef(function Link({ href, replace, prefetch, scroll, children, onClick, ...resto }, ref) {
+  const alvo = typeof href === 'object' && href ? (href.pathname || '/') : String(href);
+  return R.createElement('a', Object.assign({}, resto, {
+    ref, href: alvo,
+    onClick: e => { if (onClick) onClick(e); if (e.defaultPrevented) return; if (/^https?:/.test(alvo)) { e.preventDefault(); enviar({ tipo: 'externo', href: alvo }); return; } e.preventDefault(); navegar(href, replace, undefined, true); }
+  }), children);
+});
+/* next/font: carrega a fonte do Google e devolve className/variable como o Next */
+const fontesFeitas = new Set();
+function fonteCss(familia, variavel, id, url) {
+  const cls = '__fonte_' + id;
+  if (!fontesFeitas.has(cls)) {
+    fontesFeitas.add(cls);
+    if (url) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = url; document.head.appendChild(l); }
+    const st = document.createElement('style');
+    st.textContent = `.${cls}{font-family:'${familia}',system-ui,sans-serif}` + (variavel ? `.${cls}_v{${variavel}:'${familia}',system-ui,sans-serif}` : '');
+    document.head.appendChild(st);
+  }
+  return { className: cls, variable: variavel ? cls + '_v' : '', style: { fontFamily: `'${familia}', system-ui, sans-serif` } };
+}
+function fonteGoogle(nome) {
+  return (o) => {
+    o = o || {};
+    if (!o.subsets && !/Mono/.test(nome)) console.warn(`next/font: informe subsets (por exemplo ["latin"]) em ${nome}().`);
+    const familia = nome.replace(/_/g, ' ');
+    const pesos = o.weight ? [].concat(o.weight).join(';') : '100..900';
+    const url = 'https://fonts.googleapis.com/css2?family=' + encodeURIComponent(familia).replace(/%20/g, '+') + ':wght@' + pesos + '&display=' + (o.display || 'swap');
+    return fonteCss(familia, o.variable || '', nome + '_' + (o.variable || '').replace(/[^\w]/g, ''), url);
+  };
+}
+/* next/dynamic: componente carregado sob demanda (com um atraso para dar para ver o loading) */
+function dinamico(carregador, opc) {
+  opc = opc || {};
+  const L = R.lazy(() => new Promise(r => setTimeout(r, 500)).then(() => carregador()).then(m => ({ default: m && m.default ? m.default : m })));
+  const D = function Dinamico(props) { return R.createElement(R.Suspense, { fallback: opc.loading ? R.createElement(opc.loading, { isLoading: true }) : null }, R.createElement(L, props)); };
+  return D;
+}
+/* next/image: confere as props como o Next faz em desenvolvimento */
+function configImagens() {
+  const arq = ['next.config.ts', 'next.config.js', 'next.config.mjs'].find(a => a in MODULOS);
+  if (!arq) return {};
+  try { let c = carregar(arq, 'servidor'); c = c && c.default !== undefined ? c.default : c; return (c && typeof c === 'object' && c.images) || {}; } catch (e) { return {}; }
+}
+function casaPadrao(u, p) {
+  if (p instanceof URL || typeof p === 'string') { const q = new URL(String(p)); p = { protocol: q.protocol.replace(':', ''), hostname: q.hostname, port: q.port, pathname: decodeURIComponent(q.pathname) }; }
+  const glob = (g, v, sep) => new RegExp('^' + g.split('**').map(x => x.split('*').map(y => y.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join(sep === '.' ? '[^.]*' : '[^/]*')).join('.*') + '$').test(v);
+  if (p.protocol && p.protocol + ':' !== u.protocol) return false;
+  if (p.port !== undefined && p.port !== '' && String(p.port) !== u.port) return false;
+  if (p.port === '' && u.port) return false;
+  if (!glob(p.hostname || '', u.hostname, '.')) return false;
+  return glob(p.pathname || '/**', decodeURIComponent(u.pathname), '/');
+}
+const Image = R.forwardRef(function Image(props, ref) {
+  let { src, alt, width, height, fill, priority, preload, quality, placeholder, blurDataURL, unoptimized, loader, overrideSrc, onLoadingComplete, style, ...resto } = props;
+  void quality; void placeholder; void blurDataURL; void unoptimized; void loader; void overrideSrc; void onLoadingComplete;
+  if (src && typeof src === 'object') { width = width ?? src.width; height = height ?? src.height; src = src.src; }
+  const nome = typeof src === 'string' ? src : String(src);
+  if (!src) throw new Error('A imagem não tem a prop obrigatória "src".\n(No Next: Image is missing required "src" property.)');
+  if (alt === undefined) throw new Error(`A imagem "${nome}" não tem a prop obrigatória "alt". Descreva a imagem, ou use alt="" se ela for só decoração.\n(No Next: Image is missing required "alt" property.)`);
+  if (fill && (width !== undefined || height !== undefined)) throw new Error(`A imagem "${nome}" tem "fill" e também "width"/"height". Use um ou outro.\n(No Next: Image with src "${nome}" has both "width" and "fill" properties.)`);
+  if (!fill && (width === undefined || height === undefined)) throw new Error(`A imagem "${nome}" não tem a prop obrigatória "${width === undefined ? 'width' : 'height'}". Informe width e height (a proporção da imagem) ou use fill dentro de um elemento com position relative.\n(No Next: Image with src "${nome}" is missing required "${width === undefined ? 'width' : 'height'}" property.)`);
+  if (typeof src === 'string' && /^https?:\/\//.test(src)) {
+    const u = new URL(src), cfg = configImagens();
+    const ok = (cfg.remotePatterns || []).some(pd => { try { return casaPadrao(u, pd); } catch (e) { return false; } });
+    if (!ok) throw new Error(`O endereço da imagem "${src}" não está liberado em images.remotePatterns no next.config.ts (host "${u.hostname}").\n(No Next: Invalid src prop on \`next/image\`, hostname "${u.hostname}" is not configured under images in your \`next.config.js\`.)`);
+  }
+  if (typeof src === 'string' && src.startsWith('/')) {
+    const arq = 'public' + src.split('?')[0];
+    if (URLS_SVG[arq]) src = URLS_SVG[arq];
+    else if (!/^\/_next\//.test(src)) console.warn(`next/image: não achei public${src} no projeto. Arquivos de public/ são servidos a partir da raiz (/).`);
+  }
+  if (fill && !(resto.sizes)) console.warn(`next/image: a imagem "${nome}" usa fill sem "sizes". Sem sizes, o navegador baixa a versão do tamanho da tela inteira.`);
+  const st = Object.assign({}, fill ? { position: 'absolute', inset: 0, width: '100%', height: '100%' } : {}, style || {});
+  if (!fill) st.height = st.height || 'auto';
+  return R.createElement('img', Object.assign({}, resto, { ref, src, alt, width: fill ? undefined : width, height: fill ? undefined : height, style: st, decoding: 'async', loading: (priority || preload) ? 'eager' : (resto.loading || 'lazy'), 'data-nimg': fill ? 'fill' : '1' }));
+});
+let SVGS = {}, URLS_SVG = {};
+function prepararSvgs(lista) {
+  for (const u of Object.values(URLS_SVG)) URL.revokeObjectURL(u);
+  SVGS = lista || {}; URLS_SVG = {};
+  for (const [a, txt] of Object.entries(SVGS)) URLS_SVG[a] = URL.createObjectURL(new Blob([txt], { type: 'image/svg+xml' }));
+}
+function imagemEstatica(arq) {
+  const txt = SVGS[arq] || '';
+  const num = re => { const m = txt.match(re); return m ? parseFloat(m[1]) : undefined; };
+  let w = num(/<svg[^>]*\swidth="([\d.]+)/), h = num(/<svg[^>]*\sheight="([\d.]+)/);
+  const vb = txt.match(/viewBox="[\d.\-]+[ ,]+[\d.\-]+[ ,]+([\d.]+)[ ,]+([\d.]+)"/);
+  if ((!w || !h) && vb) { w = w || parseFloat(vb[1]); h = h || parseFloat(vb[2]); }
+  return { src: URLS_SVG[arq], width: w || 100, height: h || 100 };
+}
+class NotFoundErr extends Error { constructor() { super('NEXT_NOT_FOUND'); this.nf = true; } }
+class RedirectErr extends Error { constructor(url) { super('NEXT_REDIRECT ' + url); this.redir = url; } }
+const SHIMS = {
+  'react/jsx-runtime': JSXR, 'react/jsx-dev-runtime': JSXR,
+  'next/link': { __esModule: true, default: Link },
+  'next/image': { __esModule: true, default: Image },
+  'next/navigation': {
+    useRouter: () => ({ push: h => navegar(h, false, undefined, true), replace: h => navegar(h, true, undefined, true), back: () => { if (historico.length > 1) { historico.pop(); const h = historico[historico.length - 1]; historico.pop(); navegar(h); } }, refresh: () => atualizarServidor(), prefetch: () => {} }),
+    usePathname: () => { useRota(); return caminho(); },
+    useParams: () => { useRota(); return paramsAtuais; },
+    useSearchParams: () => { useRota(); return new URLSearchParams(rota.split('?')[1] || ''); },
+    notFound: () => { throw new NotFoundErr(); },
+    redirect: h => { throw new RedirectErr(String(h)); },
+    permanentRedirect: h => { throw new RedirectErr(String(h)); }
+  },
+  'next/font/google': new Proxy({ __esModule: true }, { get: (alvo, nome) => nome in alvo ? alvo[nome] : fonteGoogle(String(nome)) }),
+  'next/font/local': { __esModule: true, default: o => fonteCss('Local', (o && o.variable) || '', 'local-' + Math.random().toString(36).slice(2, 7), null) },
+  'next/dynamic': { __esModule: true, default: dinamico },
+  'next': {}
+};
+
+/* ===================== servidor simulado ===================== */
+/* Cada arquivo roda em um "lado": servidor (padrão no App Router) ou cliente ("use client" e o que ele importa).
+   Server Components, Route Handlers, proxy.ts e Server Actions recebem console/process/fetch do servidor. */
+let ENV = {}, logsServidor = [], CLIENTES_CARREGADOS = new Set();
+const ENV_BASE = { NODE_ENV: 'development', NEXT_PUBLIC_API_URL: 'http://localhost:3001' };
+const BASE = 'http://localhost:3000';
+function diretivaTopo(arq) {
+  const s = MODULOS[arq] || ''; let i = 0, m; const ds = [];
+  const re = /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(["'])([^"'\n]*)\1;?/y;
+  while ((re.lastIndex = i, m = re.exec(s)) && m[0].length) { i = re.lastIndex; if (m[2] !== undefined) ds.push(m[2]); }
+  return ds.find(d => d === 'use client' || d === 'use server' || d === 'use cache') || null;
+}
+const fmtArgs = a => a.map(x => { if (typeof x === 'string') return x; if (x === undefined) return 'undefined'; if (x instanceof Error) return x.message; try { return JSON.stringify(x); } catch (e) { return String(x); } }).join(' ');
+const consoleServidor = {};
+for (const n of ['log', 'info', 'warn', 'error', 'debug', 'table', 'dir']) consoleServidor[n] = (...a) => {
+  const nivel = ['warn', 'error', 'info'].includes(n) ? n : 'log';
+  const txt = fmtArgs(a).slice(0, 2000);
+  logsServidor.push({ nivel, txt, t: Date.now() }); if (logsServidor.length > 400) logsServidor.shift();
+  enviar({ tipo: 'console', nivel, txt, servidor: true });
+};
+consoleServidor.time = consoleServidor.timeEnd = consoleServidor.group = consoleServidor.groupEnd = () => {};
+const processServidor = () => ({ env: Object.assign({}, ENV_BASE, ENV), cwd: () => '/academico-web' });
+const processCliente = () => { const env = { NODE_ENV: 'development' }; for (const [k, v] of Object.entries(Object.assign({}, ENV_BASE, ENV))) if (k.startsWith('NEXT_PUBLIC_')) env[k] = v; return { env }; };
+function fetchServidor(entrada, init) {
+  const u = typeof entrada === 'string' ? entrada : (entrada && entrada.url) || String(entrada);
+  if (!/^https?:\/\//.test(u)) return Promise.reject(new TypeError(`Failed to parse URL from ${u}. No servidor não existe "endereço atual" como no navegador: use uma URL completa (ex.: http://localhost:3001${u.startsWith('/') ? u : '/' + u}).`));
+  return window.fetch(entrada, Object.assign({}, init || {}, { __origem: 'servidor' }));
+}
+
+/* ---- cookies (um pote só, como o navegador guardaria) ---- */
+const pote = new Map();
+let escritaCookies = 0, emAcao = 0, precisaAtualizar = false;
+function avisarCookies() { enviar({ tipo: 'cookies', lista: [...pote].map(([n, c]) => ({ nome: n, valor: c.value, httpOnly: !!(c.opts && c.opts.httpOnly) })) }); }
+function cookieDe(n) { return pote.has(n) ? { name: n, value: pote.get(n).value } : undefined; }
+function cookiesApi() {
+  const api = {
+    get: n => cookieDe(typeof n === 'object' ? n.name : n),
+    getAll: () => [...pote].map(([name, c]) => ({ name, value: c.value })),
+    has: n => pote.has(n),
+    set: (n, v, o) => {
+      if (typeof n === 'object') { o = n; v = n.value; n = n.name; }
+      if (!escritaCookies) throw new Error('cookies().set() só funciona em Server Actions e Route Handlers. Em Server Components os cookies são somente leitura.');
+      if (o && o.maxAge === 0) pote.delete(n); else pote.set(n, { value: String(v), opts: o || {} });
+      if (emAcao) precisaAtualizar = true; // no Next, mexer em cookies numa Server Action re-renderiza a página
+      avisarCookies(); return api;
+    },
+    delete: n => {
+      if (!escritaCookies) throw new Error('cookies().delete() só funciona em Server Actions e Route Handlers.');
+      pote.delete(typeof n === 'object' ? n.name : n); if (emAcao) precisaAtualizar = true; avisarCookies(); return api;
+    },
+    get size() { return pote.size; },
+    toString: () => [...pote].map(([n, c]) => n + '=' + c.value).join('; ')
+  };
+  return api;
+}
+let headersAtuais = null;
+function headersPadrao() { return { host: 'localhost:3000', 'user-agent': navigator.userAgent, accept: 'text/html', 'accept-language': 'pt-BR', cookie: cookiesApi().toString() }; }
+
+/* ---- "use cache", cacheTag, cacheLife ---- */
+const PERFIS = { seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800, max: 31536000, default: 900 };
+let cacheDados = new Map(), entradaAtual = null;
+function chaveArgs(a) { try { return JSON.stringify(a, (k, v) => typeof v === 'function' ? '[fn]' : v); } catch (e) { return '?'; } }
+function usarCache(id, args, fn) {
+  const chave = id + '|' + chaveArgs(args);
+  const nome = id.split('#')[1] || id;
+  const ex = cacheDados.get(chave);
+  const agora = Date.now();
+  if (ex) ex.rotas.add(caminhoRender());
+  if (ex && !ex.velha && agora < ex.expira) {
+    ex.usos++;
+    consoleServidor.log(`○ cache: reaproveitou ${nome}(${chaveArgs(args).slice(1, -1)}) · guardado há ${Math.round((agora - ex.criado) / 1000)} s`);
+    return ex.valor;
+  }
+  if (ex && ex.velha && !ex.recalculando) {
+    // revalidateTag(tag, 'max'): devolve o valor antigo agora e recalcula em segundo plano (stale-while-revalidate)
+    ex.recalculando = true;
+    consoleServidor.log(`○ cache: ${nome} está velho → entrega o antigo e recalcula em segundo plano`);
+    const novo = calcular(chave, id, nome, args, fn);
+    novo.valor.catch(() => {});
+    return ex.valor;
+  }
+  if (ex && ex.recalculando) return ex.valor;
+  return calcular(chave, id, nome, args, fn).valor;
+}
+function calcular(chave, id, nome, args, fn) {
+  const ent = { id, chave, nome, tags: new Set(), vida: PERFIS.default, criado: Date.now(), usos: 0, velha: false, rotas: new Set([caminhoRender()]) };
+  const ant = entradaAtual; entradaAtual = ent;
+  let valor;
+  try { valor = Promise.resolve(fn()); } catch (e) { valor = Promise.reject(e); } finally { entradaAtual = ant; }
+  ent.valor = valor; ent.expira = Date.now() + ent.vida * 1000;
+  consoleServidor.log(`● cache: calculou ${nome}(${chaveArgs(args).slice(1, -1)})${ent.tags.size ? ' · tags: ' + [...ent.tags].join(', ') : ''}`);
+  valor.then(() => { cacheDados.set(chave, ent); }, () => { cacheDados.delete(chave); });
+  if (!cacheDados.has(chave) || !cacheDados.get(chave).velha) cacheDados.set(chave, ent);
+  return ent;
+}
+function exigeAcao(nome) { if (!emAcao) throw new Error(`${nome}() só pode ser chamado dentro de uma Server Action.`); }
+const shimCache = {
+  __esModule: true,
+  cacheTag: (...tags) => { if (entradaAtual) tags.forEach(t => entradaAtual.tags.add(String(t))); else consoleServidor.warn('cacheTag() fora de uma função "use cache" não tem efeito (chame no início da função).'); },
+  cacheLife: p => {
+    if (!entradaAtual) { consoleServidor.warn('cacheLife() fora de uma função "use cache" não tem efeito.'); return; }
+    const s = typeof p === 'string' ? PERFIS[p] : (p && (p.revalidate || p.expire)) || PERFIS.default;
+    entradaAtual.vida = s || PERFIS.default; entradaAtual.expira = entradaAtual.criado + entradaAtual.vida * 1000;
+  },
+  revalidateTag: (tag, perfil) => {
+    if (perfil === undefined) consoleServidor.warn(`revalidateTag("${tag}") sem perfil está obsoleto no Next 16. Use revalidateTag("${tag}", "max") ou, numa Server Action, updateTag("${tag}").`);
+    let n = 0; for (const e of cacheDados.values()) if (e.tags.has(tag)) { e.velha = true; n++; }
+    consoleServidor.log(`↻ revalidateTag("${tag}"${perfil ? ', "' + perfil + '"' : ''}): ${n} entrada(s) marcadas como velhas`);
+    precisaAtualizar = true;
+  },
+  updateTag: tag => {
+    exigeAcao('updateTag');
+    let n = 0; for (const [k, e] of [...cacheDados]) if (e.tags.has(tag)) { cacheDados.delete(k); n++; }
+    consoleServidor.log(`↻ updateTag("${tag}"): ${n} entrada(s) apagadas, a próxima leitura busca dados novos`);
+    precisaAtualizar = true;
+  },
+  revalidatePath: (p, tipo) => {
+    p = String(p || '/');
+    let n = 0;
+    for (const [k, e] of [...cacheDados]) if ([...e.rotas].some(r => tipo === 'layout' ? r === p || r.startsWith(p.replace(/\/$/, '') + '/') : r === p)) { cacheDados.delete(k); n++; }
+    consoleServidor.log(`↻ revalidatePath("${p}"${tipo ? ', "' + tipo + '"' : ''})${n ? ': ' + n + ' entrada(s) de cache apagadas' : ''}`);
+    precisaAtualizar = true;
+  },
+  refresh: () => { exigeAcao('refresh'); precisaAtualizar = true; },
+  unstable_noStore: () => {}, connection: async () => {}
+};
+
+/* ---- Server Actions ---- */
+function clonarRede(v, onde) {
+  if (typeof v === 'function') throw new Error(`${onde}: funções não atravessam a rede entre navegador e servidor.`);
+  if (typeof FormData !== 'undefined' && v instanceof FormData) return v;
+  try { return structuredClone(v); } catch (e) { throw new Error(`${onde}: o valor não pode ser serializado (${e.message}).`); }
+}
+function resumoArg(a) { if (typeof FormData !== 'undefined' && a instanceof FormData) { const o = {}; a.forEach((v, k) => { if (!k.startsWith('$ACTION')) o[k] = typeof v === 'string' ? v : '[arquivo]'; }); return { FormData: o }; } return a; }
+async function executarAcao(id, args, fn) {
+  const nome = id.split('#')[1] || 'acao';
+  if (emAcao) return fn();
+  args.forEach((a, i) => clonarRede(a, `Argumento ${i + 1} da Server Action ${nome}`));
+  const reg = window.__rede.registrar({ metodo: 'POST', url: BASE + rota, reqHeaders: { 'next-action': nome, accept: 'text/x-component', 'content-type': args.some(a => a instanceof FormData) ? 'multipart/form-data' : 'text/plain;charset=UTF-8' }, reqCorpo: JSON.stringify(args.map(resumoArg)), acao: nome });
+  await espera(Math.max(60, (window.__rede.cfg.latencia || 0) * 0.6));
+  emAcao++; escritaCookies++; precisaAtualizar = false;
+  const ini = Date.now();
+  let resultado, erro = null, redir = null, nf = false;
+  try { resultado = await fn(); }
+  catch (e) { if (e && e.redir) redir = e.redir; else if (e && e.nf) nf = true; else erro = e; }
+  finally { emAcao--; escritaCookies--; }
+  const ms = Date.now() - ini;
+  if (erro) {
+    consoleServidor.error(`⨯ Server Action ${nome} falhou: ${erro && erro.message || erro}`);
+    reg.fim(500, JSON.stringify({ erro: String(erro && erro.message || erro) }));
+    throw erro;
+  }
+  consoleServidor.log(` POST ${rota} (Server Action ${nome}) ${redir ? 303 : 200} in ${ms}ms`);
+  let saida;
+  try { saida = resultado === undefined ? undefined : clonarRede(resultado, `Retorno da Server Action ${nome}`); }
+  catch (e) { reg.fim(500, JSON.stringify({ erro: e.message })); throw e; }
+  reg.fim(redir ? 303 : 200, saida === undefined ? '' : JSON.stringify(saida), redir ? { 'x-action-redirect': redir } : {});
+  if (redir) { await navegar(redir); return undefined; }
+  if (nf) consoleServidor.warn(`notFound() dentro da Server Action ${nome} não tem página para mostrar.`);
+  if (precisaAtualizar) atualizarServidor();
+  return saida;
+}
+function criarAcao(id, f) {
+  const a = (...args) => executarAcao(id, args, () => f(...args));
+  a.$$acao = id; Object.defineProperty(a, 'name', { value: f.name || id.split('#')[1] });
+  a.bind = (_, ...pre) => criarAcao(id, (...args) => f(...pre, ...args));
+  return a;
+}
+const ehAcao = f => typeof f === 'function' && (f.$$acao || /__next\.diretiva\(\s*["']use server["']/.test(Function.prototype.toString.call(f)));
+function atualizarServidor() { versaoServidor++; R.startTransition(() => ouvintes.forEach(f => f())); }
+globalThis.__next = {
+  diretiva: (d, id, args, fn) => {
+    if (d === 'use cache') return usarCache(id, args, fn);
+    return executarAcao(id, args, fn);
+  }
+};
+
+/* ---- next/server ---- */
+function cookiesDeResposta(r) {
+  r.__cookies = [];
+  return {
+    set: (n, v, o) => { if (typeof n === 'object') { o = n; v = n.value; n = n.name; } r.__cookies.push(['set', n, String(v), o || {}]); },
+    delete: n => { r.__cookies.push(['del', typeof n === 'object' ? n.name : n]); },
+    get: n => { const c = r.__cookies.filter(x => x[1] === n && x[0] === 'set').pop(); return c ? { name: n, value: c[2] } : undefined; },
+    getAll: () => r.__cookies.filter(x => x[0] === 'set').map(x => ({ name: x[1], value: x[2] }))
+  };
+}
+class NextResponse extends Response {
+  constructor(corpo, init) { super(corpo, init); this.cookies = cookiesDeResposta(this); }
+  static json(dados, init) { const h = new Headers((init && init.headers) || {}); if (!h.has('content-type')) h.set('content-type', 'application/json'); return new NextResponse(JSON.stringify(dados), Object.assign({}, init || {}, { headers: h })); }
+  static redirect(url, st) { const r = new NextResponse(null, { status: typeof st === 'number' ? st : (st && st.status) || 307, headers: { location: String(url) } }); r.__tipo = 'redirect'; return r; }
+  static next(init) { const r = new NextResponse(null, init); r.__tipo = 'next'; return r; }
+  static rewrite(url, init) { const r = new NextResponse(null, init); r.__tipo = 'rewrite'; r.__url = String(url); return r; }
+}
+function aplicarCookiesResposta(r) { if (!r || !r.__cookies) return; for (const c of r.__cookies) { if (c[0] === 'set') { if (c[3] && c[3].maxAge === 0) pote.delete(c[1]); else pote.set(c[1], { value: c[2], opts: c[3] }); } else pote.delete(c[1]); } if (r.__cookies.length) avisarCookies(); }
+function criarRequest(metodo, url, headers, corpo) {
+  const h = Object.assign({ host: 'localhost:3000', cookie: cookiesApi().toString() }, headers || {});
+  const req = new Request(url.href, { method: metodo, headers: h, body: metodo === 'GET' || metodo === 'HEAD' ? undefined : (corpo == null ? undefined : corpo) });
+  const nextUrl = new URL(url.href);
+  Object.defineProperty(req, 'nextUrl', { value: nextUrl });
+  Object.defineProperty(req, 'cookies', { value: { get: n => cookieDe(n), getAll: () => cookiesApi().getAll(), has: n => pote.has(n), set: () => {}, delete: () => {} } });
+  return req;
+}
+
+/* ---- next.config.ts: redirects e rewrites ---- */
+function padraoRegex(p) {
+  const r = String(p).replace(/\/:([A-Za-z_]\w*)\*/g, '(?:/(?<$1>.*))?').replace(/\/:([A-Za-z_]\w*)\+/g, '/(?<$1>.+)').replace(/\/:([A-Za-z_]\w*)\?/g, '(?:/(?<$1>[^/]+))?').replace(/:([A-Za-z_]\w*)(?![^(]*\))/g, '(?<$1>[^/]+)');
+  return new RegExp('^' + r + '/?$');
+}
+function trocar(destino, g) {
+  return String(destino).replace(/\/:([A-Za-z_]\w*)[*+?]?/g, (_, n) => g && g[n] ? '/' + g[n] : '').replace(/:([A-Za-z_]\w*)/g, (_, n) => (g && g[n]) || '');
+}
+function casarPadrao(p, caminho) { try { const m = caminho.match(padraoRegex(p)); return m ? (m.groups || {}) : null; } catch (e) { return null; } }
+let confP = null;
+function nextConfig() {
+  if (confP) return confP;
+  const arq = ['next.config.ts', 'next.config.js', 'next.config.mjs'].find(a => a in MODULOS);
+  confP = (async () => {
+    if (!arq) return { redirects: [], rewrites: [] };
+    try {
+      let c = carregar(arq, 'servidor'); c = c && c.default !== undefined ? c.default : c;
+      if (typeof c === 'function') c = await c('phase-development-server', {});
+      c = c || {};
+      const red = typeof c.redirects === 'function' ? (await c.redirects()) || [] : [];
+      let rw = typeof c.rewrites === 'function' ? (await c.rewrites()) || [] : [];
+      if (!Array.isArray(rw)) rw = [...(rw.beforeFiles || []), ...(rw.afterFiles || []), ...(rw.fallback || [])];
+      return { redirects: red, rewrites: rw, bruto: c };
+    } catch (e) { mostrarErro('Erro no next.config.ts', e); return { redirects: [], rewrites: [] }; }
+  })();
+  return confP;
+}
+function aplicarRegras(regras, caminho) {
+  for (const r of regras || []) { const g = casarPadrao(r.source, caminho); if (g) return { destino: trocar(r.destination, g), permanente: !!r.permanent }; }
+  return null;
+}
+
+/* ---- proxy.ts ---- */
+function arquivoProxy() { return ['proxy.ts', 'proxy.js', 'middleware.ts', 'middleware.js'].find(a => a in MODULOS) || null; }
+function matcherCasa(cfg, caminho) {
+  let m = cfg && cfg.matcher;
+  if (!m) return true;
+  if (!Array.isArray(m)) m = [m];
+  return m.some(x => { const s = typeof x === 'string' ? x : x && x.source; return s && casarPadrao(s, caminho) !== null; });
+}
+async function rodarProxy(metodo, url, headers, corpo) {
+  const arq = arquivoProxy();
+  if (!arq) return null;
+  const mod = carregar(arq, 'servidor');
+  const fn = mod.proxy || mod.middleware || mod.default;
+  if (arq.startsWith('middleware') && !rodarProxy.avisou) { rodarProxy.avisou = true; consoleServidor.warn('middleware.ts foi renomeado para proxy.ts no Next 16 (e a função para proxy).'); }
+  if (typeof fn !== 'function') { consoleServidor.error(arq + ' precisa exportar uma função proxy (export function proxy(request) { ... }).'); return null; }
+  if (!matcherCasa(mod.config, url.pathname)) return null;
+  const req = criarRequest(metodo, url, headers, corpo);
+  escritaCookies++;
+  let r;
+  try { r = await fn(req); }
+  catch (e) { consoleServidor.error('⨯ proxy.ts lançou um erro: ' + (e && e.message)); return { tipo: 'resposta', status: 500, corpo: 'Erro no proxy.ts: ' + (e && e.message), headers: {} }; }
+  finally { escritaCookies--; }
+  aplicarCookiesResposta(r);
+  let dec;
+  if (!r || r.__tipo === 'next') dec = { tipo: 'next' };
+  else if (r.__tipo === 'redirect' || (r instanceof Response && r.status >= 300 && r.status < 400 && r.headers.get('location'))) dec = { tipo: 'redirect', url: r.headers.get('location'), status: r.status };
+  else if (r.__tipo === 'rewrite') dec = { tipo: 'rewrite', url: r.__url };
+  else if (r instanceof Response) { const h = {}; r.headers.forEach((v, k) => { h[k] = v; }); dec = { tipo: 'resposta', status: r.status, corpo: await r.text(), headers: h }; }
+  else dec = { tipo: 'next' };
+  const curto = u => String(u).replace(BASE, '');
+  consoleServidor.log(`ƒ proxy.ts ${metodo} ${url.pathname}${url.search} → ${dec.tipo === 'next' ? 'segue' : dec.tipo === 'redirect' ? 'redirect ' + curto(dec.url) : dec.tipo === 'rewrite' ? 'rewrite ' + curto(dec.url) : 'responde ' + dec.status}`);
+  return dec;
+}
+
+/* ---- navegação passa por next.config e proxy.ts, como uma requisição de página ---- */
+async function rotear(href) {
+  const url = new URL(href, BASE);
+  if (!Object.keys(MODULOS).length) return {};
+  const conf = await nextConfig();
+  const red = aplicarRegras(conf.redirects, url.pathname);
+  if (red) { consoleServidor.log(`↪ next.config redirect ${url.pathname} → ${red.destino} (${red.permanente ? 308 : 307})`); return { redirecionar: red.destino }; }
+  let render = null;
+  const px = await rodarProxy('GET', url, { accept: 'text/html' });
+  if (px) {
+    if (px.tipo === 'redirect') return { redirecionar: px.url };
+    if (px.tipo === 'resposta') return { resposta: px };
+    if (px.tipo === 'rewrite') { const u2 = new URL(px.url, url); if (u2.host === 'localhost:3000') render = u2.pathname + u2.search; }
+  }
+  const rw = aplicarRegras(conf.rewrites, (render || url.pathname).split('?')[0]);
+  if (rw && !/^https?:/.test(rw.destino)) render = rw.destino;
+  // Navegar para um Route Handler (ex.: link de e-mail para /auth/confirm): faz o GET e segue o redirect.
+  const alvo = new URL(render || (url.pathname + url.search), BASE);
+  if (!casar(tabelaDeRotas(), alvo.pathname) && (casar(tabelaHandlers(), alvo.pathname) || /^\/(robots\.txt|sitemap\.xml)$/.test(alvo.pathname))) {
+    const r = await tratarRequisicao({ metodo: 'GET', url: alvo.href, headers: { accept: 'text/html' }, corpo: null });
+    if (r.status >= 300 && r.status < 400 && r.headers.location) return { redirecionar: r.headers.location };
+    return { resposta: { status: r.status, corpo: r.corpo } };
+  }
+  return { render };
+}
+function limpaHref(h) { h = String(h); if (h.startsWith(BASE)) h = h.slice(BASE.length) || '/'; return h; }
+async function resolverRota(href) {
+  for (let i = 0; i < 8; i++) {
+    const r = await rotear(href);
+    if (r.redirecionar) { const d = limpaHref(r.redirecionar); if (/^https?:/.test(d)) { enviar({ tipo: 'externo', href: d }); return { href, r: {} }; } href = d; continue; }
+    return { href, r };
+  }
+  consoleServidor.error('Redirecionamentos demais: confira se o proxy.ts não redireciona para uma rota que ele mesmo protege.');
+  return { href, r: { resposta: { status: 508, corpo: 'ERR_TOO_MANY_REDIRECTS' } } };
+}
+
+/* ---- requisições HTTP para localhost:3000 (fetch do navegador ou do servidor) ---- */
+function tabelaHandlers() {
+  const rs = [];
+  for (const arq of Object.keys(MODULOS)) { const m = arq.match(/^app\/(?:(.*)\/)?route\.(ts|js)$/); if (!m) continue; const segs = (m[1] || '').split('/').filter(Boolean); rs.push({ arq, dir: segs, segs: segs.filter(s => !/^\(.*\)$/.test(s)) }); }
+  return rs;
+}
+const METODOS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+async function tratarRequisicao(q) {
+  const ini = Date.now();
+  let url = new URL(q.url);
+  const fim = (status, corpo, headers) => { consoleServidor.log(` ${q.metodo} ${new URL(q.url).pathname}${new URL(q.url).search} ${status} in ${Date.now() - ini}ms`); return { status, corpo: corpo == null ? '' : corpo, headers: headers || {} }; };
+  const conf = await nextConfig();
+  const red = aplicarRegras(conf.redirects, url.pathname);
+  if (red) return fim(red.permanente ? 308 : 307, '', { location: red.destino });
+  const px = await rodarProxy(q.metodo, url, q.headers, q.corpo);
+  if (px) {
+    if (px.tipo === 'redirect') return fim(px.status || 307, '', { location: px.url });
+    if (px.tipo === 'resposta') return fim(px.status, px.corpo, px.headers);
+    if (px.tipo === 'rewrite') { const u2 = new URL(px.url, url); if (u2.host !== 'localhost:3000') return fim(...await repassar(q, u2)); url = u2; }
+  }
+  const rw = aplicarRegras(conf.rewrites, url.pathname);
+  if (rw) {
+    const u2 = new URL(rw.destino, url); if (!rw.destino.includes('?')) u2.search = url.search;
+    if (u2.host !== 'localhost:3000') { consoleServidor.log(`⇢ rewrite ${url.pathname} → ${u2.href}`); return fim(...await repassar(q, u2)); }
+    url = u2;
+  }
+  const meta = await rotaDeMetadados(url.pathname);
+  if (meta) return fim(200, meta.corpo, { 'content-type': meta.tipo });
+  const achou = casar(tabelaHandlers(), url.pathname);
+  if (!achou) {
+    const pag = casar(tabelaDeRotas(), url.pathname);
+    if (pag && q.metodo === 'GET') return fim(200, '<!DOCTYPE html><html><!-- página ' + url.pathname + ' renderizada pelo Next --></html>', { 'content-type': 'text/html; charset=utf-8' });
+    return fim(404, url.pathname.startsWith('/api/') ? JSON.stringify({ erro: 'Rota de API não encontrada: crie app' + url.pathname + '/route.ts' }) : '<!DOCTYPE html><h1>404</h1>', { 'content-type': url.pathname.startsWith('/api/') ? 'application/json' : 'text/html' });
+  }
+  let mod;
+  try { mod = carregar(achou.r.arq, 'servidor'); } catch (e) { consoleServidor.error('⨯ ' + achou.r.arq + ': ' + e.message); return fim(500, 'Erro ao carregar ' + achou.r.arq + ': ' + e.message); }
+  let h = mod[q.metodo];
+  if (!h && q.metodo === 'HEAD') h = mod.GET;
+  const permitidos = METODOS.filter(m => typeof mod[m] === 'function');
+  if (!h) {
+    if (q.metodo === 'OPTIONS') return fim(204, '', { allow: permitidos.join(', ') });
+    if (!permitidos.length) consoleServidor.warn(achou.r.arq + ' não exporta nenhum método (export async function GET(request) { ... }).');
+    return fim(405, '', { allow: permitidos.join(', ') });
+  }
+  const req = criarRequest(q.metodo, url, q.headers, q.corpo);
+  escritaCookies++;
+  let r;
+  try { r = await h(req, { params: promessa(achou.params) }); }
+  catch (e) {
+    escritaCookies--;
+    if (e && e.nf) return fim(404, '');
+    if (e && e.redir) return fim(307, '', { location: e.redir });
+    consoleServidor.error(`⨯ Erro em ${achou.r.arq} (${q.metodo}): ${e && e.message}`);
+    return fim(500, 'Internal Server Error');
+  }
+  escritaCookies--;
+  if (!(r instanceof Response)) {
+    consoleServidor.error(`⨯ ${achou.r.arq}: o ${q.metodo} precisa retornar um Response (ex.: return Response.json(dados)). Retornou ${r === undefined ? 'undefined' : typeof r}.`);
+    return fim(500, 'Internal Server Error');
+  }
+  aplicarCookiesResposta(r);
+  const hs = {}; r.headers.forEach((v, k) => { hs[k] = v; });
+  const corpo = q.metodo === 'HEAD' ? '' : await r.text();
+  if (precisaAtualizar) { precisaAtualizar = false; versaoServidor++; }
+  return fim(r.status, corpo, hs);
+}
+async function rotaDeMetadados(caminho) {
+  const pega = n => ['.ts', '.tsx', '.js'].map(e => 'app/' + n + e).find(a => a in MODULOS);
+  if (caminho === '/robots.txt' && pega('robots')) {
+    const r = await carregar(pega('robots'), 'servidor').default();
+    const regras = [].concat(r.rules || []);
+    const linhas = [];
+    for (const g of regras) { [].concat(g.userAgent || '*').forEach(u => linhas.push('User-Agent: ' + u)); [].concat(g.allow || []).forEach(a => linhas.push('Allow: ' + a)); [].concat(g.disallow || []).forEach(a => linhas.push('Disallow: ' + a)); linhas.push(''); }
+    if (r.sitemap) [].concat(r.sitemap).forEach(sm => linhas.push('Sitemap: ' + sm));
+    return { tipo: 'text/plain', corpo: linhas.join('\n') };
+  }
+  if (caminho === '/sitemap.xml' && pega('sitemap')) {
+    const lista = await carregar(pega('sitemap'), 'servidor').default();
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + lista.map(u => `<url>\n<loc>${u.url}</loc>\n${u.lastModified ? '<lastmod>' + new Date(u.lastModified).toISOString() + '</lastmod>\n' : ''}${u.changeFrequency ? '<changefreq>' + u.changeFrequency + '</changefreq>\n' : ''}${u.priority !== undefined ? '<priority>' + u.priority + '</priority>\n' : ''}</url>`).join('\n') + '\n</urlset>';
+    return { tipo: 'application/xml', corpo: xml };
+  }
+  return null;
+}
+async function repassar(q, u2) {
+  const init = { method: q.metodo, headers: Object.assign({}, q.headers) };
+  delete init.headers.host; delete init.headers.cookie;
+  if (q.corpo != null && q.metodo !== 'GET' && q.metodo !== 'HEAD') init.body = q.corpo;
+  try {
+    const r = await fetchServidor(u2.href, init);
+    const hs = {}; r.headers.forEach((v, k) => { hs[k] = v; });
+    return [r.status, await r.text(), hs];
+  } catch (e) { return [502, 'Bad Gateway: ' + e.message, {}]; }
+}
+window.__next = Object.assign(globalThis.__next, { tratarRequisicao });
+
+/* ---- Supabase local (banco.js + supabase.js) ---- */
+let emails = [];
+const supaAmb = {
+  registrar: o => window.__rede.registrar(o),
+  cfg: () => window.__rede.cfg,
+  consoleServidor,
+  espera: ms => new Promise(r => setTimeout(r, ms)),
+  cookies: {
+    get: n => pote.has(n) ? pote.get(n).value : null,
+    set: (n, v, o) => { pote.set(n, { value: String(v), opts: o || {} }); avisarCookies(); },
+    del: n => { pote.delete(n); avisarCookies(); }
+  },
+  email: m => { emails.push(Object.assign({ t: Date.now() }, m)); enviar({ tipo: 'console', nivel: 'info', email: true, txt: `Para ${m.para}: "${m.assunto}". No Supabase local, os e-mails ficam no Inbucket/Mailpit; aqui, clique no link.`, link: m.link }); }
+};
+const supaMods = {};
+function moduloSupabase(nome, lado) {
+  if (!supaMods[lado]) supaMods[lado] = window.__criarSupabase(supaAmb)(lado);
+  return supaMods[lado][nome];
+}
+function usaBancoAgora(m) { return (m.sql && m.sql.length) || Object.values(m.js || {}).some(t => /@supabase\//.test(t)); }
+let ultimaMigracao = { erros: [] };
+async function prepararBanco(m, forcar) {
+  if (!usaBancoAgora(m)) return;
+  const r = await window.__banco.preparar(m.sql || [], forcar);
+  ultimaMigracao = r;
+  if (r.erros.length) { const e = r.erros[0]; mostrarErro('Erro no SQL de ' + e.arq + (e.linha ? ' (linha ' + e.linha + ')' : ''), new Error(e.msg)); }
+}
+
+/* ---- React por lado: no servidor não existem hooks de estado/efeito nem eventos ---- */
+const HOOKS_CLIENTE = ['useState', 'useEffect', 'useLayoutEffect', 'useReducer', 'useRef', 'useContext', 'useTransition', 'useOptimistic', 'useActionState', 'useSyncExternalStore', 'useImperativeHandle', 'useInsertionEffect', 'useDeferredValue', 'useFormStatus'];
+const reactServidorPor = {};
+function reactServidor(arq) {
+  if (reactServidorPor[arq]) return reactServidorPor[arq];
+  const p = new Proxy(RT.react, { get(alvo, k) {
+    if (HOOKS_CLIENTE.includes(k)) return () => { throw new Error(`${k} só funciona em Client Components. ${arq} roda no servidor: coloque "use client" na primeira linha dele (ou mova a parte interativa para um componente cliente).`); };
+    if (k === 'createContext') return (...a) => { throw new Error(`createContext só funciona em Client Components ("use client" em ${arq}).`); };
+    return alvo[k];
+  } });
+  return (reactServidorPor[arq] = p);
+}
+function jsxServidor(arq) {
+  const conferir = (t, p) => {
+    if (!p) return;
+    if (typeof t === 'string') {
+      for (const k of Object.keys(p)) if (/^on[A-Z]/.test(k) && typeof p[k] === 'function') throw new Error(`<${t} ${k}={...}> em ${arq}: Server Components não têm eventos. Crie um Client Component ("use client") para a parte que reage a cliques.`);
+      if (t === 'form' && typeof p.action === 'function' && !ehAcao(p.action)) throw new Error(`<form action={...}> em ${arq}: no servidor a action do formulário precisa ser uma Server Action ("use server").`);
+    } else if (t && t.$$cliente) {
+      if (ehAsync(t)) throw new Error(`${t.name || 'Componente'} é async, mas é um Client Component. async/await em componentes só funciona no servidor.`);
+      for (const k of Object.keys(p)) if (typeof p[k] === 'function' && !ehAcao(p[k]) && k !== 'children') throw new Error(`Em ${arq}, a prop "${k}" passa uma função de um Server Component para o Client Component <${t.name || 'Componente'}>. Funções não atravessam a rede; só Server Actions ("use server") podem ser passadas.`);
+    }
+  };
+  return {
+    Fragment: J.Fragment,
+    jsx: (t, p, k) => { conferir(t, p); return JSXR.jsx(t, p, k); },
+    jsxs: (t, p, k) => { conferir(t, p); return JSXR.jsxs(t, p, k); },
+    jsxDEV: (t, p, k) => { conferir(t, p); return JSXR.jsx(t, p, k); }
+  };
+}
+const jsxCliente = {
+  Fragment: J.Fragment,
+  jsx: (t, p, k) => { if (ehAsync(t) && !t.$$servidor) throw new Error(`${t.name || 'Componente'} é async dentro de um Client Component. Busque os dados no servidor e passe por props, ou use useEffect/TanStack Query.`); return JSXR.jsx(t, p, k); },
+  jsxs: (t, p, k) => JSXR.jsxs(t, p, k),
+  jsxDEV: (t, p, k) => JSXR.jsx(t, p, k)
+};
+
+SHIMS['next/cache'] = shimCache;
+SHIMS['next/headers'] = { __esModule: true, cookies: () => promessa(cookiesApi()), headers: () => { const h = new Headers(headersAtuais || headersPadrao()); return Object.assign(Promise.resolve(h), { get: k => h.get(k), has: k => h.has(k) }); }, draftMode: async () => ({ isEnabled: false }) };
+SHIMS['next/server'] = { __esModule: true, NextResponse, NextRequest: Request, after: f => setTimeout(() => { try { f(); } catch (e) { consoleServidor.error(e.message); } }, 0), connection: async () => {} };
+
+/* ---- módulos ---- */
+let MODULOS = {}, cache = {}, CSS = {};
+const EXTS = ['', '.tsx', '.ts', '.jsx', '.js', '/index.tsx', '/index.ts', '/index.jsx', '/index.js'];
+function normaliza(p) {
+  const partes = [];
+  for (const s of p.split('/')) { if (!s || s === '.') continue; if (s === '..') partes.pop(); else partes.push(s); }
+  return partes.join('/');
+}
+function resolve(nome, de) {
+  let base;
+  if (nome.startsWith('@/')) base = nome.slice(2);
+  else if (nome.startsWith('.')) base = normaliza(de.split('/').slice(0, -1).join('/') + '/' + nome);
+  else return null;
+  for (const e of EXTS) { if ((base + e) in MODULOS || (base + e) in CSS || (base + e) in SVGS) return base + e; }
+  return undefined;
+}
+function exigir(nome, de, lado) {
+  if (nome === 'server-only') { if (lado === 'cliente') throw new Error(`${de} roda no navegador ("use client" ou importado por um Client Component) e importou um módulo marcado com "server-only". Esse código (e os segredos dele) não pode ir para o navegador.`); return {}; }
+  if (nome === 'client-only') { if (lado === 'servidor') throw new Error(`${de} roda no servidor e importou um módulo marcado com "client-only".`); return {}; }
+  if (nome === 'react') return lado === 'servidor' ? reactServidor(de) : RT.react;
+  if (nome === 'react/jsx-runtime' || nome === 'react/jsx-dev-runtime') return lado === 'servidor' ? jsxServidor(de) : jsxCliente;
+  if (nome === '@supabase/supabase-js' || nome === '@supabase/ssr') return moduloSupabase(nome, lado === 'teste' ? 'servidor' : lado);
+  if (nome === 'vitest') { if (!vitestAtual) throw new Error('"vitest" só pode ser importado em arquivos .test.ts (rode na aba Testes).'); return vitestAtual; }
+  if (nome === '@playwright/test') { if (!playwrightAtual) throw new Error('"@playwright/test" só pode ser importado nos testes de ponta a ponta (e2e/*.spec.ts).'); return playwrightAtual; }
+  if (nome === 'recharts' && !RT.recharts) throw new Error('Recharts ainda não carregou: salve o arquivo de novo.');
+  if ((nome === 'next/headers' || nome === 'next/server') && lado === 'cliente') throw new Error(`${nome} só existe no servidor, mas ${de} roda no navegador (Client Component).`);
+  if (SHIMS[nome]) return SHIMS[nome];
+  if (RT[nome]) return RT[nome];
+  if (/\.css$/.test(nome)) return {};
+  const r = resolve(nome, de);
+  if (r === null) throw new Error(`Pacote "${nome}" não existe no playground. Disponíveis: react, next/link, next/image, next/navigation, lucide-react, react-hook-form, zod, @hookform/resolvers/zod, axios, @tanstack/react-query, recharts, zustand, clsx, tailwind-merge, class-variance-authority, next-themes e @radix-ui (slot, dialog, label).`);
+  if (r === undefined) throw new Error(`Não encontrei o arquivo "${nome}" importado em ${de}.`);
+  if (r in CSS) return {};
+  if (r in SVGS) return { __esModule: true, default: imagemEstatica(r) };
+  return carregar(r, lado);
+}
+function carregar(arq, ladoPai) {
+  const d = diretivaTopo(arq);
+  const lado = d === 'use client' ? 'cliente' : d === 'use server' ? 'servidor' : (ladoPai || 'servidor');
+  const ch = arq + '|' + lado;
+  if (cache[ch]) return cache[ch].exports;
+  const mod = { exports: {} };
+  cache[ch] = mod;
+  const srv = lado === 'servidor', noServidor = lado !== 'cliente';
+  if (lado === 'cliente') CLIENTES_CARREGADOS.add(arq);
+  try {
+    const fn = new Function('require', 'module', 'exports', 'React', 'console', 'process', 'fetch', MODULOS[arq] + '\n//# sourceURL=' + arq);
+    fn(n => exigir(n, arq, lado), mod, mod.exports, srv ? reactServidor(arq) : R, srv ? consoleServidor : window.console, noServidor ? processServidor() : processCliente(), noServidor ? fetchServidor : window.fetch);
+  } catch (e) { delete cache[ch]; throw e; }
+  if (d === 'use client') for (const k of Object.keys(mod.exports)) { const f0 = mod.exports[k]; if (typeof f0 === 'function' || (f0 && f0.$$typeof)) try { f0.$$cliente = true; } catch (e) {} }
+  if (d === 'use server') {
+    for (const k of Object.keys(mod.exports)) if (typeof mod.exports[k] === 'function') mod.exports[k] = criarAcao(arq + '#' + k, mod.exports[k]);
+  } else if (d === 'use cache') {
+    for (const k of Object.keys(mod.exports)) { const f0 = mod.exports[k]; if (typeof f0 === 'function' && k !== 'default') mod.exports[k] = (...a) => usarCache(arq + '#' + k, a, () => f0(...a)); }
+  }
+  return mod.exports;
+}
+
+/* ---- rotas a partir de app/ ---- */
+function tabelaDeRotas() {
+  const rotas = [];
+  for (const arq of Object.keys(MODULOS)) {
+    const m = arq.match(/^app\/(?:(.*)\/)?page\.(tsx|jsx|ts|js)$/);
+    if (!m) continue;
+    const segs = (m[1] || '').split('/').filter(Boolean);
+    if (segs.some(x => x.startsWith('@') || x.startsWith('(.'))) continue; // slots e rotas interceptadas ficam de fora
+    rotas.push({ arq, dir: segs, segs: segs.filter(s => !/^\(.*\)$/.test(s)) });
+  }
+  return rotas;
+}
+function casar(rotas, p) {
+  const partes = p.split('/').filter(Boolean).map(decodeURIComponent);
+  const ordenadas = rotas.slice().sort((a, b) => a.segs.filter(s => s.startsWith('[')).length - b.segs.filter(s => s.startsWith('[')).length);
+  for (const r of ordenadas) {
+    const params = {}; let ok = true;
+    if (r.segs.length && /^\[\.\.\./.test(r.segs[r.segs.length - 1])) {
+      const fixos = r.segs.slice(0, -1);
+      if (partes.length < r.segs.length) continue;
+      for (let i = 0; i < fixos.length; i++) { const s = fixos[i]; if (s.startsWith('[')) params[s.slice(1, -1)] = partes[i]; else if (s !== partes[i]) { ok = false; break; } }
+      if (ok) { params[r.segs[r.segs.length - 1].slice(4, -1)] = partes.slice(fixos.length); return { r, params }; }
+      continue;
+    }
+    if (r.segs.length !== partes.length) continue;
+    for (let i = 0; i < r.segs.length; i++) { const s = r.segs[i]; if (s.startsWith('[')) params[s.slice(1, -1)] = partes[i]; else if (s !== partes[i]) { ok = false; break; } }
+    if (ok) return { r, params };
+  }
+  return null;
+}
+function arquivoNoDir(dir, nome) {
+  for (const e of ['.tsx', '.jsx', '.ts', '.js']) { const a = 'app/' + (dir.length ? dir.join('/') + '/' : '') + nome + e; if (a in MODULOS) return a; }
+  return null;
+}
+
+/* params/searchParams: objeto que também é Promise (Next 15+ usa await params) */
+function promessa(o) { const p = Promise.resolve(o); return Object.assign(p, o); }
+/* componentes async (Server Components) rodam aqui com Suspense + use() */
+const envoltos = new WeakMap(), envoltosSem = new WeakMap(), envoltosPag = new WeakMap();
+let versaoNav = 0;
+let versaoServidor = 0, dirAtual = [];
+let pendentes = 0, ultimoAsync = 0;
+function chaveProps(p) {
+  const vis = new WeakSet();
+  try { return JSON.stringify(p, (k, v) => { if (k === 'children' || k.startsWith('_') || typeof v === 'function') return undefined; if (v && typeof v === 'object') { if (v.$$typeof) return '[el]'; if (vis.has(v)) return '[c]'; vis.add(v); } return v; }); } catch (e) { return '?'; }
+}
+function comoComponente(C, comSuspense, porVisita) {
+  if (comSuspense === undefined) comSuspense = true;
+  if (C.constructor && C.constructor.name === 'AsyncFunction') {
+    const mapa = comSuspense ? (porVisita ? envoltosPag : envoltos) : envoltosSem;
+    if (!mapa.has(C)) {
+      const cacheP = new Map();
+      const W = function (props) {
+        const pr0 = chaveProps(props);
+        const chave = pr0 + rota + '#' + versaoServidor + (porVisita ? '#' + versaoNav : '');
+        if (!cacheP.has(chave)) {
+          const pr = Promise.resolve(C(props));
+          pendentes++; ultimoAsync = Date.now();
+          pr.finally(() => { pendentes--; ultimoAsync = Date.now(); }).catch(() => {});
+          cacheP.set(chave, pr);
+        }
+        return R.use(cacheP.get(chave));
+      };
+      W.displayName = C.name || 'Async';
+      if (!comSuspense) { mapa.set(C, W); return W; }
+      const S = function (props) { return R.createElement(R.Suspense, { fallback: carregandoEl() }, R.createElement(W, props)); };
+      mapa.set(C, S);
+    }
+    return mapa.get(C);
+  }
+  return C;
+}
+function carregandoEl() {
+  let l = null;
+  for (let i = dirAtual.length; i >= 0 && !l; i--) l = arquivoNoDir(dirAtual.slice(0, i), 'loading');
+  if (l) { const C = carregar(l).default; if (C) return R.createElement(C); }
+  return R.createElement('p', { style: { padding: 24, fontFamily: 'system-ui', color: '#666' } }, 'Carregando…');
+}
+let erroAtual = null;
+class Limite extends R.Component {
+  constructor(p) { super(p); this.state = { erro: null }; }
+  static getDerivedStateFromError(erro) { return { erro, rotaErro: rota }; }
+  static getDerivedStateFromProps(props, state) { return state.erro && props.rota !== state.rotaErro ? { erro: null, rotaErro: null } : null; }
+  componentDidCatch(erro) { if (erro.redir) { setTimeout(() => navegar(erro.redir, true)); return; } if (!erro.nf && !arquivoErro()) mostrarErro('Erro ao renderizar', erro); else if (!erro.nf) console.error('Erro capturado pelo error.tsx: ' + erro.message); }
+  render() {
+    if (this.state.erro && this.state.erro.redir) return null;
+    if (this.state.erro && this.state.erro.nf) return R.createElement(NaoEncontrada);
+    if (this.state.erro && arquivoErro()) {
+      let E = null; try { E = carregar(arquivoErro(), 'cliente').default; } catch (e) {}
+      if (typeof E === 'function') { const erroCli = new Error(this.state.erro.message); erroCli.digest = String(Math.abs([...this.state.erro.message].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7))); return R.createElement(E, { error: erroCli, reset: () => { versaoNav++; this.setState({ erro: null }); } }); }
+    }
+    return this.state.erro ? null : this.props.children;
+  }
+}
+function arquivoErro() {
+  for (let i = dirAtual.length; i >= 0; i--) { const a = arquivoNoDir(dirAtual.slice(0, i), 'error'); if (a) return a; }
+  return arquivoNoDir([], 'global-error');
+}
+function NaoEncontrada() {
+  const nf = arquivoNoDir([], 'not-found');
+  if (nf) { const C = carregar(nf).default; if (C) return R.createElement(C); }
+  return R.createElement('div', { id: '__404' }, R.createElement('h1', null, '404'), R.createElement('p', null, 'Esta página não existe: ' + caminho()));
+}
+/* Rotas paralelas (@slot) e interceptadas ((.)segmento) */
+const urlSegs = fs => fs.filter(x => !/^\(.*\)$/.test(x) && !x.startsWith('@'));
+function rotasInterceptadas() {
+  const lista = [];
+  for (const arq of Object.keys(MODULOS)) {
+    const m = arq.match(/^app\/(.*)\/page\.(tsx|jsx|ts|js)$/); if (!m) continue;
+    const fs = m[1].split('/'); const k = fs.findIndex(x => /^(\(\.\)|\(\.\.\)|\(\.\.\.\))+/.test(x)); if (k < 0) continue;
+    const marca = fs[k].match(/^((?:\(\.\.\.\)|\(\.\.\)|\(\.\))+)/)[1], resto = fs[k].slice(marca.length);
+    let base = urlSegs(fs.slice(0, k));
+    if (marca === '(...)') base = []; else if (marca !== '(.)') base = base.slice(0, Math.max(0, base.length - (marca.match(/\(\.\.\)/g) || []).length));
+    const iSlot = fs.findIndex((x, i) => i < k && x.startsWith('@'));
+    lista.push({ arq, segs: [...base, resto, ...urlSegs(fs.slice(k + 1))], dir: fs, slotDir: iSlot >= 0 ? fs.slice(0, iSlot).join('/') : null, slot: iSlot >= 0 ? fs[iSlot].slice(1) : null });
+  }
+  return lista;
+}
+function slotsDe(d) {
+  const pre = 'app/' + (d.length ? d.join('/') + '/' : '');
+  const nomes = new Set();
+  for (const a of Object.keys(MODULOS)) if (a.startsWith(pre + '@')) nomes.add(a.slice(pre.length + 1).split('/')[0]);
+  return [...nomes];
+}
+function elementoPagina(arq, params) {
+  const P = carregar(arq).default;
+  if (typeof P !== 'function') throw new Error(arq + ' precisa de um "export default" com o componente da página.');
+  const sp = Object.fromEntries(new URLSearchParams(rota.split('?')[1] || ''));
+  return R.createElement(comoComponente(P, true, true), { params: promessa(params), searchParams: promessa(sp) });
+}
+function conteudoSlot(d, nome, caminhoBase) {
+  const pre = 'app/' + (d.length ? d.join('/') + '/' : '') + '@' + nome + '/';
+  const lista = [];
+  for (const a of Object.keys(MODULOS)) {
+    if (!a.startsWith(pre)) continue;
+    const m = a.slice(pre.length).match(/^(?:(.*)\/)?page\.(tsx|jsx|ts|js)$/); if (!m) continue;
+    const rel = (m[1] || '').split('/').filter(Boolean); if (rel.some(x => x.startsWith('(.') || x.startsWith('@'))) continue;
+    lista.push({ arq: a, dir: rel, segs: [...urlSegs(d), ...urlSegs(rel)] });
+  }
+  const achou = casar(lista, caminhoBase);
+  if (achou) return elementoPagina(achou.r.arq, achou.params);
+  const def = arquivoNoDir([...d, '@' + nome], 'default');
+  if (def) { const D = carregar(def).default; return typeof D === 'function' ? R.createElement(comoComponente(D), {}) : null; }
+  console.warn(`O slot @${nome} não tem página para ${caminhoBase} nem default.tsx: no Next, recarregar esta URL daria 404.`);
+  return null;
+}
+function App() {
+  useRota();
+  if (respostaProxy) return R.createElement('pre', { style: { padding: 24, font: '13px ui-monospace,monospace', whiteSpace: 'pre-wrap' } }, 'Resposta de ' + rota.split('?')[0] + '\nStatus ' + respostaProxy.status + '\n\n' + respostaProxy.corpo);
+  const rotas = tabelaDeRotas();
+  // Navegação por Link/router.push pode ser interceptada; carregar a URL direto, não
+  const inter = navSuave ? casar(rotasInterceptadas(), caminhoRender()) : null;
+  if (inter) { if (!fundoInter) fundoInter = rotaAntesNav.split('?')[0]; } else fundoInter = null;
+  const caminhoBase = inter && inter.r.slot ? fundoInter : caminhoRender();
+  const achou = inter && !inter.r.slot ? inter : casar(rotas, caminhoBase);
+  let el, dir = [];
+  if (!achou) el = R.createElement(NaoEncontrada);
+  else {
+    paramsAtuais = achou.params; dir = achou.r.slot === undefined ? achou.r.dir : achou.r.dir; dirAtual = dir;
+    el = elementoPagina(achou.r.arq, achou.params);
+  }
+  for (let i = dir.length; i >= 0; i--) {
+    const d = dir.slice(0, i);
+    const lay = arquivoNoDir(d, 'layout');
+    if (lay) {
+      const L = carregar(lay).default;
+      if (typeof L === 'function') {
+        const props = { params: promessa(achou ? achou.params : {}) };
+        for (const nome of slotsDe(d)) props[nome] = inter && inter.r.slot === nome && inter.r.slotDir === d.join('/') ? elementoPagina(inter.r.arq, inter.params) : conteudoSlot(d, nome, caminhoBase);
+        el = R.createElement(comoComponente(L), props, el);
+      }
+    }
+  }
+  return el;
+}
+
+/* ---- título vindo de metadata ---- */
+const metaGerada = new Map();
+function tituloDaPagina() {
+  try {
+    const rotas = tabelaDeRotas(); const a = casar(rotas, caminhoRender());
+    const dirs = a ? a.r.dir : [];
+    let t = null, tpl = null;
+    for (let i = 0; i <= dirs.length; i++) {
+      for (const n of ['layout', 'page']) {
+        if (n === 'page' && i !== dirs.length) continue;
+        const f = n === 'page' ? (a && a.r.arq) : arquivoNoDir(dirs.slice(0, i), 'layout');
+        if (!f) continue;
+        const mod = carregar(f); let md = mod.metadata;
+        if (!md && typeof mod.generateMetadata === 'function') {
+          const ch = f + '|' + rota;
+          if (metaGerada.has(ch)) md = metaGerada.get(ch);
+          else {
+            metaGerada.set(ch, null);
+            const sp = Object.fromEntries(new URLSearchParams(rota.split('?')[1] || ''));
+            Promise.resolve().then(() => mod.generateMetadata({ params: promessa(a ? a.params : {}), searchParams: promessa(sp) }, Promise.resolve({})))
+              .then(v => { metaGerada.set(ch, v || {}); enviar({ tipo: 'tituloPag', titulo: tituloDaPagina() }); }, e => consoleServidor.error('generateMetadata: ' + e.message));
+          }
+        }
+        // O template de um segmento vale para os filhos; o default é o título do próprio segmento.
+        if (md && md.title) {
+          if (typeof md.title === 'string') t = tpl ? tpl.replace('%s', md.title) : md.title;
+          else { if (md.title.absolute) t = md.title.absolute; else if (md.title.default) t = md.title.default; tpl = md.title.template || tpl; }
+        }
+      }
+    }
+    return t;
+  } catch (e) { return null; }
+}
+
+/* ---- erros ---- */
+function mostrarErro(titulo, e) {
+  erroAtual = e;
+  let box = document.getElementById('__erro');
+  if (!box) { box = document.createElement('div'); box.id = '__erro'; document.body.appendChild(box); }
+  const msg = (e && e.message) || String(e);
+  const pilha = (e && e.stack || '').split('\n').filter(l => /app\/|components\/|lib\/|hooks\/|types\//.test(l)).slice(0, 4).join('\n');
+  box.innerHTML = '';
+  const b = document.createElement('b'); b.textContent = titulo; box.appendChild(b);
+  box.appendChild(document.createTextNode(msg + (pilha ? '\n\n' + pilha : '')));
+  const s = document.createElement('small'); s.textContent = 'Corrija o código e o preview atualiza sozinho.'; box.appendChild(s);
+  enviar({ tipo: 'erro', titulo, msg });
+}
+window.addEventListener('error', e => mostrarErro('Erro no navegador', e.error || e.message));
+window.addEventListener('unhandledrejection', e => { if (window.__rede && window.__rede.verificando) { e.preventDefault(); return; } mostrarErro('Promise rejeitada', e.reason); });
+
+/* ---- execução ---- */
+let raiz = null, estiloTw = null;
+let ultimaExec = null;
+let jsAnterior = null;
+function executar(m, silencioso) {
+  ultimaExec = m;
+  if (m.js !== jsAnterior) { cacheDados = new Map(); jsAnterior = m.js; }
+  MODULOS = {}; CSS = {}; cache = {}; erroAtual = null; confP = null; metaGerada.clear(); CLIENTES_CARREGADOS = new Set(); rodarProxy.avisou = false;
+  ENV = m.env || {};
+  for (const [a, js] of Object.entries(m.js)) MODULOS[a] = js;
+  for (const [a, css] of Object.entries(m.css || {})) CSS[a] = css;
+  prepararSvgs(m.svgs);
+  const e = document.getElementById('__erro'); if (e) e.remove();
+  if (!estiloTw) { estiloTw = document.createElement('style'); estiloTw.type = 'text/tailwindcss'; document.head.appendChild(estiloTw); }
+  estiloTw.textContent = Object.values(CSS).join('\n').replace(/@import\s+["']tailwindcss["'];?/g, '');
+  if (m.rota && m.rota !== rota) { rota = m.rota; historico = [rota]; }
+  const gen = ++geracaoExec;
+  const antes = usaBancoAgora(m) && !window.__banco.ativo() ? (() => { if (raiz) raiz.render(R.createElement('p', { style: { padding: 24, fontFamily: 'system-ui', color: '#666' } }, 'Iniciando o PostgreSQL local…')); })() : null;
+  void antes;
+  return carregarExtras(m).then(() => prepararBanco(m, m.forcarBanco)).catch(e => mostrarErro('Erro ao iniciar o banco', e)).then(() => resolverRota(rota)).then(({ href, r }) => {
+    if (gen !== geracaoExec) return;
+    if (href !== rota) { rota = href; historico[historico.length - 1] = href; enviar({ tipo: 'rota', rota }); }
+    rotaRender = r.render || null; respostaProxy = r.resposta || null;
+    try {
+      if (!raiz) raiz = RT['react-dom/client'].createRoot(document.getElementById('root'));
+      const chave = Math.random();
+      const Raiz = () => R.createElement(Limite, { rota: useRota() }, R.createElement(App));
+      raiz.render(R.createElement(Raiz, { key: chave }));
+    } catch (err) { mostrarErro('Erro ao carregar', err); }
+    if (silencioso) return;
+    setTimeout(() => {
+      enviar({ tipo: 'pronto', rota, titulo: tituloDaPagina(), rotas: tabelaDeRotas().map(r => '/' + r.segs.join('/')), handlers: tabelaHandlers().map(r => '/' + r.segs.join('/')) });
+    }, 60);
+  }).catch(err => mostrarErro('Erro ao carregar', err));
+}
+let geracaoExec = 0;
+let promessaRecharts = null;
+const PACOTES_UI = ['zustand', 'zustand/middleware', 'zustand/shallow', 'clsx', 'tailwind-merge', 'class-variance-authority', '@radix-ui/react-slot', '@radix-ui/react-dialog', '@radix-ui/react-label', 'next-themes'];
+let promessaUi = null;
+function scriptVendor(arq, nome) { return new Promise((ok, falha) => { const sc = document.createElement('script'); sc.src = 'vendor/' + arq; sc.onload = ok; sc.onerror = () => falha(new Error('Não consegui carregar ' + nome + '.')); document.head.appendChild(sc); }); }
+function carregarExtras(m) {
+  const js = Object.values(m.js || {}).join('\n');
+  const ps = [];
+  if (!RT.recharts && /require\(["']recharts["']\)/.test(js)) { if (!promessaRecharts) promessaRecharts = scriptVendor('recharts.js', 'o Recharts'); ps.push(promessaRecharts); }
+  if (!RT.zustand && PACOTES_UI.some(p => js.includes('require("' + p + '")') || js.includes("require('" + p + "')"))) { if (!promessaUi) promessaUi = scriptVendor('ui.js', 'os pacotes de interface'); ps.push(promessaUi); }
+  return Promise.all(ps);
+}
+
+/* ===================== testes (Vitest e Playwright simulados) ===================== */
+function igualProfundo(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a).filter(k => a[k] !== undefined), kb = Object.keys(b).filter(k => b[k] !== undefined);
+  if (ka.length !== kb.length) return false;
+  return ka.every(k => igualProfundo(a[k], b[k]));
+}
+function contemObjeto(a, b) {
+  if (!b || typeof b !== 'object') return igualProfundo(a, b);
+  if (!a || typeof a !== 'object') return false;
+  return Object.keys(b).every(k => contemObjeto(a[k], b[k]));
+}
+const mostra = v => { try { return typeof v === 'string' ? JSON.stringify(v) : v instanceof Error ? v.message : JSON.stringify(v); } catch (e) { return String(v); } };
+class ErroExpect extends Error {}
+function criarExpect() {
+  const expect = (real) => {
+    const montar = (neg, modo) => {
+      const ver = (passou, msg) => { if (neg ? passou : !passou) throw new ErroExpect((neg ? 'Esperado NÃO: ' : '') + msg); };
+      const m = {
+        toBe: e => ver(Object.is(real, e), `${mostra(real)} ser ${mostra(e)}`),
+        toEqual: e => ver(igualProfundo(real, e), `${mostra(real)} igual a ${mostra(e)}`),
+        toStrictEqual: e => ver(igualProfundo(real, e), `${mostra(real)} igual a ${mostra(e)}`),
+        toMatchObject: e => ver(contemObjeto(real, e), `${mostra(real)} conter ${mostra(e)}`),
+        toBeCloseTo: (e, d) => { const casas = d === undefined ? 2 : d; ver(Math.abs(real - e) < Math.pow(10, -casas) / 2, `${mostra(real)} ≈ ${e} (${casas} casas)`); },
+        toBeTruthy: () => ver(!!real, `${mostra(real)} ser verdadeiro`),
+        toBeFalsy: () => ver(!real, `${mostra(real)} ser falso`),
+        toBeNull: () => ver(real === null, `${mostra(real)} ser null`),
+        toBeUndefined: () => ver(real === undefined, `${mostra(real)} ser undefined`),
+        toBeDefined: () => ver(real !== undefined, `valor definido`),
+        toBeNaN: () => ver(Number.isNaN(real), `${mostra(real)} ser NaN`),
+        toContain: e => ver(real != null && real.includes(e), `${mostra(real)} conter ${mostra(e)}`),
+        toHaveLength: n => ver(real != null && real.length === n, `tamanho ${n} (veio ${real && real.length})`),
+        toMatch: re => ver(typeof re === 'string' ? String(real).includes(re) : re.test(String(real)), `${mostra(real)} casar com ${re}`),
+        toBeGreaterThan: n => ver(real > n, `${real} > ${n}`), toBeGreaterThanOrEqual: n => ver(real >= n, `${real} ≥ ${n}`),
+        toBeLessThan: n => ver(real < n, `${real} < ${n}`), toBeLessThanOrEqual: n => ver(real <= n, `${real} ≤ ${n}`),
+        toBeInstanceOf: c => ver(real instanceof c, `instância de ${c && c.name}`),
+        toThrow: e => { let erro = null; if (typeof real === 'function') { try { real(); } catch (x) { erro = x; } } else erro = real; const casa = erro && (e === undefined || (typeof e === 'string' ? String(erro.message).includes(e) : e instanceof RegExp ? e.test(erro.message) : erro instanceof e)); ver(!!casa, erro ? `erro "${erro.message}" casar com ${e}` : 'a função lançar um erro'); },
+        toHaveBeenCalled: () => ver(real.mock && real.mock.calls.length > 0, 'a função ter sido chamada'),
+        toHaveBeenCalledTimes: n => ver(real.mock && real.mock.calls.length === n, `chamada ${n} vez(es) (foi ${real.mock && real.mock.calls.length})`),
+        toHaveBeenCalledWith: (...a) => ver(real.mock && real.mock.calls.some(c => igualProfundo(c, a)), `chamada com ${mostra(a)}`)
+      };
+      if (modo === 'resolves' || modo === 'rejects') {
+        const ass = {};
+        for (const k of Object.keys(m)) ass[k] = async (...a) => { let v, ok = true; try { v = await real; } catch (x) { ok = false; v = x; } if (modo === 'resolves' && !ok) throw new ErroExpect('a Promise foi rejeitada: ' + mostra(v)); if (modo === 'rejects' && ok) throw new ErroExpect('a Promise deveria ser rejeitada'); return montar(neg)[k].call(null, ...a, v); };
+        return ass;
+      }
+      return m;
+    };
+    const base = montar(false);
+    base.not = montar(true);
+    Object.defineProperty(base, 'resolves', { get: () => { const r = {}; const b = montar(false); for (const k of Object.keys(b)) r[k] = async (...a) => { const v = await real; return expect(v)[k](...a); }; return r; } });
+    Object.defineProperty(base, 'rejects', { get: () => { const r = {}; for (const k of ['toThrow', 'toBe', 'toEqual', 'toMatchObject']) r[k] = async (...a) => { let erro = null; try { await real; } catch (x) { erro = x; } if (!erro) throw new ErroExpect('a Promise deveria ser rejeitada'); return k === 'toThrow' ? expect(erro).toThrow(...a) : expect(erro)[k](...a); }; return r; } });
+    return base;
+  };
+  return expect;
+}
+function criarVi() {
+  const fn = (impl) => {
+    let atual = impl || (() => undefined);
+    const f = function (...a) { f.mock.calls.push(a); const r = atual.apply(this, a); f.mock.results.push({ type: 'return', value: r }); return r; };
+    f.mock = { calls: [], results: [] };
+    f.mockImplementation = i => { atual = i; return f; };
+    f.mockReturnValue = v => { atual = () => v; return f; };
+    f.mockResolvedValue = v => { atual = () => Promise.resolve(v); return f; };
+    f.mockRejectedValue = v => { atual = () => Promise.reject(v); return f; };
+    f.mockClear = () => { f.mock.calls = []; f.mock.results = []; return f; };
+    f._isMockFunction = true;
+    return f;
+  };
+  return { fn, mock: () => {}, clearAllMocks: () => {}, restoreAllMocks: () => {}, spyOn: (o, k) => { const orig = o[k]; const m = fn((...a) => orig.apply(o, a)); o[k] = m; m.mockRestore = () => { o[k] = orig; }; return m; } };
+}
+let vitestAtual = null, playwrightAtual = null;
+function formata(nome, linha, i) {
+  const vals = Array.isArray(linha) ? linha : [linha];
+  let k = 0;
+  return nome.replace(/%[sdifjo%]/g, x => x === '%%' ? '%' : mostra(vals[k++])).replace(/\$(\w+)/g, (_, n) => linha && typeof linha === 'object' && n in linha ? mostra(linha[n]) : '$' + n).replace(/%#/g, String(i));
+}
+function coletor() {
+  const casos = [], pilha = [], antes = [], depois = [];
+  const registrar = (nome, fn, extra) => casos.push(Object.assign({ nome: [...pilha, nome].join(' › '), fn, antes: antes.slice(), depois: depois.slice() }, extra || {}));
+  const teste = (nome, fn) => registrar(nome, fn);
+  teste.each = tabela => (nome, fn) => tabela.forEach((linha, i) => registrar(formata(nome, linha, i), () => fn(...(Array.isArray(linha) ? linha : [linha]))));
+  teste.skip = (nome) => registrar(nome, null, { pulado: true });
+  teste.only = teste; teste.todo = (nome) => registrar(nome, null, { pulado: true });
+  const describe = (nome, fn) => { pilha.push(nome); const a = antes.length, d = depois.length; fn(); antes.length = a; depois.length = d; pilha.pop(); };
+  describe.skip = () => {};
+  return { casos, teste, describe, beforeEach: f => antes.push(f), afterEach: f => depois.push(f) };
+}
+function arquivosDeTeste() {
+  return Object.keys(MODULOS).filter(a => /\.(test|spec)\.(ts|tsx|js|jsx)$/.test(a)).sort();
+}
+async function rodarTestes(filtro) {
+  const res = [];
+  for (const arq of arquivosDeTeste()) {
+    if (filtro && !filtro.test(arq)) continue;
+    const e2e = /\.spec\./.test(arq) || /^e2e\//.test(arq);
+    const col = coletor();
+    const expect = criarExpect();
+    if (e2e) playwrightAtual = criarPlaywright(col, expect);
+    else vitestAtual = { __esModule: true, describe: col.describe, it: col.teste, test: col.teste, expect, vi: criarVi(), beforeEach: col.beforeEach, afterEach: col.afterEach, beforeAll: f => col.beforeEach(f), afterAll: () => {} };
+    for (const k of Object.keys(cache)) if (k.startsWith(arq + '|')) delete cache[k];
+    try { carregar(arq, 'teste'); }
+    catch (e) { res.push({ arq, nome: '(ao carregar o arquivo)', ok: false, erro: e.message, ms: 0 }); continue; }
+    for (const c of col.casos) {
+      if (c.pulado) { res.push({ arq, nome: c.nome, ok: true, pulado: true, ms: 0 }); continue; }
+      const ini = performance.now();
+      try {
+        if (e2e) await prepararE2E();
+        for (const f of c.antes) await (e2e ? f(objetosPw()) : f());
+        await Promise.race([Promise.resolve(c.fn(e2e ? objetosPw() : undefined)), new Promise((_, rej) => setTimeout(() => rej(new Error('Tempo esgotado (5 s)')), e2e ? 15000 : 5000))]);
+        for (const f of c.depois) await (e2e ? f(objetosPw()) : f());
+        res.push({ arq, nome: c.nome, ok: true, ms: Math.round(performance.now() - ini) });
+      } catch (e) { res.push({ arq, nome: c.nome, ok: false, erro: e.message, ms: Math.round(performance.now() - ini) }); }
+    }
+  }
+  vitestAtual = null; playwrightAtual = null;
+  return res;
+}
+/* ---- Playwright: page, locators e expect com espera automática ---- */
+let pwPagina = null;
+function objetosPw() { return { page: pwPagina }; }
+async function prepararE2E() {
+  pote.clear(); avisarCookies();
+  if (ultimaExec) { await executar(Object.assign({}, ultimaExec, { rota: '/', forcarBanco: true }), true); }
+  await espera(150);
+}
+function nomeAcessivel(el) {
+  const al = el.getAttribute('aria-label'); if (al) return al.trim();
+  if (el.id) { const l = document.querySelector(`label[for="${window.CSS.escape(el.id)}"]`); if (l) return l.textContent.trim(); }
+  const pai = el.closest('label'); if (pai) return pai.textContent.trim();
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return (el.getAttribute('placeholder') || el.getAttribute('title') || '').trim();
+  return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+}
+const SELETORES = {
+  button: 'button, [role=button], input[type=submit], input[type=button]', link: 'a[href], [role=link]',
+  heading: 'h1, h2, h3, h4, h5, h6, [role=heading]', textbox: 'input:not([type]), input[type=text], input[type=email], input[type=password], input[type=search], input[type=tel], input[type=url], input[type=number], textarea, [role=textbox]',
+  checkbox: 'input[type=checkbox], [role=checkbox]', combobox: 'select, [role=combobox]', listitem: 'li, [role=listitem]', list: 'ul, ol, [role=list]',
+  row: 'tr, [role=row]', cell: 'td, [role=cell]', table: 'table', img: 'img', alert: '[role=alert]', status: '[role=status]', navigation: 'nav', main: 'main', form: 'form'
+};
+const casaTexto = (txt, alvo, exato) => alvo instanceof RegExp ? alvo.test(txt) : exato ? txt === alvo : txt.toLowerCase().includes(String(alvo).toLowerCase());
+function criarLocator(buscar, descricao) {
+  const raiz = () => document.getElementById('root');
+  const loc = {
+    _buscar: buscar, _desc: descricao,
+    async _um(ms) { const ini = Date.now(); for (;;) { const l = buscar(); if (l.length) return l[0]; if (Date.now() - ini > (ms || 5000)) throw new ErroExpect(`Não encontrei ${descricao} na página.`); await espera(50); } },
+    async click() { const el = await loc._um(); el.click(); await espera(120); },
+    async fill(v) { const el = await loc._um(); const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await espera(60); },
+    async selectOption(v) { return loc.fill(typeof v === 'object' ? v.value : v); },
+    async check() { const el = await loc._um(); if (!el.checked) el.click(); await espera(80); },
+    async press(tecla) { const el = await loc._um(); if (tecla === 'Enter' && el.form) el.form.requestSubmit(); await espera(120); },
+    async setInputFiles(arq) { const el = await loc._um(); const dt = new DataTransfer(); const lista = Array.isArray(arq) ? arq : [arq]; for (const a of lista) dt.items.add(new File([a.buffer || a.conteudo || ''], a.name || a.nome, { type: a.mimeType || a.tipo || 'application/octet-stream' })); el.files = dt.files; el.dispatchEvent(new Event('change', { bubbles: true })); await espera(80); },
+    async textContent() { const el = await loc._um(); return el.textContent; },
+    async inputValue() { const el = await loc._um(); return el.value; },
+    async isVisible() { return buscar().length > 0; },
+    async count() { return buscar().length; },
+    async allTextContents() { return buscar().map(e => e.textContent); },
+    first() { return criarLocator(() => buscar().slice(0, 1), descricao + ' (primeiro)'); },
+    last() { return criarLocator(() => buscar().slice(-1), descricao + ' (último)'); },
+    nth(i) { return criarLocator(() => buscar().slice(i, i + 1), descricao + ` (nº ${i})`); },
+    filter({ hasText }) { return criarLocator(() => buscar().filter(e => casaTexto(e.textContent.replace(/\s+/g, ' '), hasText)), descricao + ' com ' + hasText); },
+    getByRole(r, o) { return porPapel(r, o, () => buscar()); },
+    getByText(t, o) { return porTexto(t, o, () => buscar()); },
+    locator(css) { return criarLocator(() => buscar().flatMap(e => [...e.querySelectorAll(css)]), descricao + ' ' + css); }
+  };
+  void raiz;
+  return loc;
+}
+const dentroDe = base => base ? base() : [document.getElementById('root')];
+function porPapel(papel, o, base) {
+  o = o || {};
+  const sel = SELETORES[papel] || `[role=${papel}]`;
+  return criarLocator(() => dentroDe(base).flatMap(r => [...r.querySelectorAll(sel)]).filter(el => o.name === undefined || casaTexto(nomeAcessivel(el), o.name, o.exact)), `getByRole("${papel}"${o.name !== undefined ? ', { name: ' + mostra(String(o.name)) + ' }' : ''})`);
+}
+function porTexto(t, o, base) {
+  o = o || {};
+  return criarLocator(() => { const todos = dentroDe(base).flatMap(r => [...r.querySelectorAll('*')]).filter(el => el.children.length === 0 || [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())); return todos.filter(el => casaTexto((el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim(), t, o.exact)); }, `getByText(${mostra(String(t))})`);
+}
+function porRotulo(t, o) {
+  o = o || {};
+  return criarLocator(() => [...document.querySelectorAll('#root input, #root textarea, #root select')].filter(el => casaTexto(nomeAcessivel(el), t, o.exact)), `getByLabel(${mostra(String(t))})`);
+}
+function criarPlaywright(col, expectBase) {
+  pwPagina = {
+    async goto(url) { await navegar(String(url).replace(/^https?:\/\/localhost:3000/, '') || '/'); await espera(120); const ini = Date.now(); while (pendentes > 0 && Date.now() - ini < 5000) await espera(40); },
+    url: () => 'http://localhost:3000' + rota,
+    getByRole: (r, o) => porPapel(r, o), getByText: (t, o) => porTexto(t, o), getByLabel: (t, o) => porRotulo(t, o),
+    getByPlaceholder: (t) => criarLocator(() => [...document.querySelectorAll('#root [placeholder]')].filter(el => casaTexto(el.getAttribute('placeholder'), t)), `getByPlaceholder(${mostra(String(t))})`),
+    getByTestId: (id) => criarLocator(() => [...document.querySelectorAll(`#root [data-testid="${id}"]`)], `getByTestId("${id}")`),
+    locator: (css) => criarLocator(() => [...document.querySelectorAll('#root ' + css)], css),
+    waitForURL: async (alvo) => { const ini = Date.now(); while (Date.now() - ini < 5000) { if (alvo instanceof RegExp ? alvo.test(pwPagina.url()) : pwPagina.url().endsWith(alvo)) return; await espera(50); } throw new ErroExpect('A URL não chegou em ' + alvo); },
+    context: () => ({ clearCookies: async () => { pote.clear(); avisarCookies(); } })
+  };
+  const esperarAte = async (cond, msg, neg) => { const ini = Date.now(); let ultimo; for (;;) { try { ultimo = await cond(); } catch (e) { ultimo = false; } if (neg ? !ultimo : ultimo) return; if (Date.now() - ini > 5000) throw new ErroExpect((neg ? 'Esperado NÃO: ' : '') + msg); await espera(60); } };
+  const expectPw = (real) => {
+    if (real && real._buscar) {
+      const mk = neg => ({
+        toBeVisible: () => esperarAte(() => real._buscar().length > 0, `${real._desc} visível`, neg),
+        toHaveCount: n => esperarAte(() => real._buscar().length === n, `${real._desc} com ${n} elemento(s) (há ${real._buscar().length})`, neg),
+        toHaveText: t => esperarAte(() => { const e = real._buscar()[0]; return e && casaTexto(e.textContent.replace(/\s+/g, ' ').trim(), t, !(t instanceof RegExp)); }, `${real._desc} com o texto ${t}`, neg),
+        toContainText: t => esperarAte(() => { const e = real._buscar()[0]; return e && casaTexto(e.textContent.replace(/\s+/g, ' '), t); }, `${real._desc} contendo ${t}`, neg),
+        toHaveValue: v => esperarAte(() => { const e = real._buscar()[0]; return e && e.value === String(v); }, `${real._desc} com o valor ${v}`, neg),
+        toBeChecked: () => esperarAte(() => { const e = real._buscar()[0]; return e && e.checked; }, `${real._desc} marcado`, neg),
+        toBeDisabled: () => esperarAte(() => { const e = real._buscar()[0]; return e && e.disabled; }, `${real._desc} desativado`, neg),
+        toBeEnabled: () => esperarAte(() => { const e = real._buscar()[0]; return e && !e.disabled; }, `${real._desc} ativado`, neg)
+      });
+      const b = mk(false); b.not = mk(true); return b;
+    }
+    if (real === pwPagina) {
+      const mk = neg => ({
+        toHaveURL: alvo => esperarAte(() => alvo instanceof RegExp ? alvo.test(pwPagina.url()) : pwPagina.url() === (String(alvo).startsWith('http') ? alvo : 'http://localhost:3000' + alvo), `a URL ser ${alvo} (está ${pwPagina.url()})`, neg),
+        toHaveTitle: t => esperarAte(() => casaTexto(tituloDaPagina() || '', t), `o título ser ${t}`, neg)
+      });
+      const b = mk(false); b.not = mk(true); return b;
+    }
+    return expectBase(real);
+  };
+  const teste = col.teste;
+  return { __esModule: true, test: Object.assign((n, f) => teste(n, f), { describe: col.describe, beforeEach: col.beforeEach, afterEach: col.afterEach, skip: teste.skip, each: teste.each }), expect: expectPw, devices: {}, defineConfig: c => c };
+}
+
+/* ---- verificações automáticas ---- */
+const espera = ms => new Promise(r => setTimeout(r, ms));
+function api(ctx) {
+  const doc = document;
+  const $ = s => doc.querySelector('#root ' + s) || (s === 'body' ? doc.body : null);
+  const $$ = s => [...doc.querySelectorAll('#root ' + s)];
+  const texto = (el) => ((el || doc.getElementById('root')).innerText || '').replace(/\s+/g, ' ').trim();
+  return {
+    doc, $, $$, texto, espera,
+    arquivos: ctx.arquivos, diags: ctx.diags || [],
+    erros: () => (ctx.diags || []).filter(d => d.cat === 'erro'),
+    fonte: p => ctx.arquivos[p] || '',
+    todaFonte: () => Object.values(ctx.arquivos).join('\n'),
+    existe: p => p in ctx.arquivos,
+    rota: () => caminho(),
+    ir: async p => {
+      await navegar(p); await espera(120);
+      // Espera páginas async terminarem (o React segura o fallback por ~300 ms).
+      const ini = Date.now();
+      while (pendentes > 0 && Date.now() - ini < 3000) await espera(40);
+      if (Date.now() - ultimoAsync < 600) await espera(450);
+    },
+    clicar: async s => { const el = typeof s === 'string' ? $(s) : s; if (!el) return false; el.click(); await espera(80); return true; },
+    digitar: async (s, v) => { const el = typeof s === 'string' ? $(s) : s; if (!el) return false; const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set; set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); await espera(80); return true; },
+    enviar: async s => { const f = typeof s === 'string' ? $(s) : s; if (!f) return false; f.requestSubmit ? f.requestSubmit() : f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await espera(250); return true; },
+    contem: (sel, re) => $$(sel).filter(e => re.test(e.textContent)),
+    guardado: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    estilo: (el, prop) => el ? getComputedStyle(el)[prop] : '',
+    classes: () => $$('[class]').map(e => e.getAttribute('class')).join(' '),
+    temErroDeExecucao: () => !!document.getElementById('__erro'),
+    rede: {
+      log: () => window.__rede.log.filter(e => e.id > inicioLog),
+      config: o => window.__rede.configurar(o),
+      ultima: f => { const l = window.__rede.log.filter(e => e.id > inicioLog && (!f || f(e))); return l[l.length - 1] || null; },
+      json: e => { try { return JSON.parse(e.resCorpo); } catch (x) { return null; } },
+      corpoEnviado: e => { try { return JSON.parse(e.reqCorpo); } catch (x) { return null; } }
+    },
+    remontar: async () => { if (ultimaExec) await executar(Object.assign({}, ultimaExec, { rota }), true); await espera(80); },
+    servidor: {
+      logs: () => logsServidor.filter(l => l.t >= inicioVer).map(l => l.txt),
+      tem: re => logsServidor.some(l => l.t >= inicioVer && re.test(l.txt)),
+      limparCache: () => { cacheDados = new Map(); },
+      cache: () => [...cacheDados.values()].map(e => ({ nome: e.nome, tags: [...e.tags], usos: e.usos, velha: e.velha, vida: e.vida })),
+      cliente: arq => CLIENTES_CARREGADOS.has(arq),
+      env: () => Object.assign({}, ENV)
+    },
+    cookies: () => Object.fromEntries([...pote].map(([n, c]) => [n, c.value])),
+    sql: async (texto, params) => { const r = params ? await window.__banco.consulta(texto, params) : await window.__banco.livre(texto); return r.rows || r.linhas; },
+    sqlErro: async texto => { try { await window.__banco.livre(texto); return null; } catch (e) { return { msg: e.message, code: e.code }; } },
+    sqlComo: async (quem, texto, params) => {
+      let ctx = { papel: 'anon', claims: { role: 'anon' } };
+      if (quem === 'service_role') ctx = { papel: 'service_role', claims: { role: 'service_role' } };
+      else if (quem) { const u = (await window.__banco.consulta('select id, email from auth.users where lower(email) = lower($1)', [quem])).rows[0]; if (!u) throw new Error('Usuário ' + quem + ' não existe em auth.users'); ctx = { papel: 'authenticated', claims: { sub: u.id, email: u.email, role: 'authenticated' } }; }
+      return (await window.__banco.como(ctx, tx => tx.query(texto, params || []))).rows;
+    },
+    entrar: async function (email) {
+      this.limparCookies(); await this.ir('/'); await this.ir('/entrar');
+      await this.esperar(() => this.$('#email'), 6000);
+      await this.digitar('#email', email); await this.digitar('#senha', 'portal123');
+      await this.enviar(this.$('#email').closest('form'));
+      return this.esperar(() => /^\/(aluno|professor|coordenacao)$/.test(this.rota()) && /Olá,|Notas ·/.test(this.texto()), 6000);
+    },
+    titulo: () => tituloDaPagina(),
+    modulo: (arq, lado) => carregar(arq, lado || 'cliente'),
+    migracao: () => ultimaMigracao,
+    testes: async re => { const r = await rodarTestes(re); return r; },
+    arquivo: async (sel, nome, conteudo, tipo) => { const el = typeof sel === 'string' ? document.querySelector('#root ' + sel) : sel; if (!el) return false; const dt = new DataTransfer(); dt.items.add(new File([conteudo], nome, { type: tipo || 'application/octet-stream' })); el.files = dt.files; el.dispatchEvent(new Event('change', { bubbles: true })); await espera(60); return true; },
+    emails: () => emails.slice(),
+    sessao: () => { const v = pote.get(window.__SUPABASE_LOCAL.cookie); if (!v) return null; try { return JSON.parse(decodeURIComponent(escape(atob(v.value.replace(/^base64-/, '').replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { return null; } },
+    cookie: n => pote.has(n) ? pote.get(n).value : null,
+    definirCookie: (n, v) => { pote.set(n, { value: String(v), opts: { httpOnly: true } }); avisarCookies(); },
+    limparCookies: () => { pote.clear(); avisarCookies(); },
+    pedir: async (url, init) => { const r = await window.fetch(url, init); let corpo = await r.text(); let json = null; try { json = JSON.parse(corpo); } catch (e) {} return { status: r.status, headers: Object.fromEntries(r.headers), corpo, json, url: r.url }; },
+    acao: async (arq, nome, ...args) => { const mod = carregar(arq, 'servidor'); if (typeof mod[nome] !== 'function') throw new Error(arq + ' não exporta ' + nome); return mod[nome](...args); },
+    esperar: async (cond, ms) => { const ini = Date.now(); while (Date.now() - ini < (ms || 3000)) { try { if (cond()) return true; } catch (x) {} await espera(50); } try { return !!cond(); } catch (x) { return false; } },
+    acharArquivo: re => Object.keys(ctx.arquivos).find(p => re.test(p)) || null,
+    ok: (cond, nota) => ({ ok: !!cond, nota: cond ? '' : nota }),
+    largura: w => new Promise(r => { enviar({ tipo: 'largura', w }); setTimeout(r, 250); })
+  };
+}
+let verificando = false, proximaVer = null;
+async function verificar(m) {
+  // Uma verificação por vez: elas clicam e digitam na mesma tela.
+  if (verificando) { proximaVer = m; return; }
+  verificando = true;
+  try { await verificarAgora(m); } finally { verificando = false; }
+  if (proximaVer) { const p = proximaVer; proximaVer = null; verificar(p); }
+}
+async function verificarAgora(m) {
+  // Cada verificação começa com o banco simulado zerado e a tela recém-montada, na rota atual.
+  const R0 = window.__rede, cfgAluno = Object.assign({}, R0.cfg);
+  R0.verificando = true; R0.resetarBanco(); R0.configurar({ latencia: 120, fora: false, semInternet: false });
+  pote.clear(); avisarCookies(); cacheDados = new Map(); inicioVer = Date.now();
+  inicioLog = R0.log.length ? R0.log[R0.log.length - 1].id : 0;
+  emails = [];
+  if (ultimaExec) { const r = rota; await executar(Object.assign({}, ultimaExec, { rota: r, forcarBanco: true }), true); }
+  await espera(300);
+  try { await verificarChecks(m); } finally { R0.configurar(cfgAluno); R0.verificando = false; }
+}
+let inicioLog = 0, inicioVer = 0;
+async function verificarChecks(m) {
+  const t = api(m), res = [];
+  const rotaAntes = rota;
+  for (const c of m.checks) {
+    let ok = false, nota = '';
+    try {
+      const f = new Function('return (' + c.src + ')')();
+      const r = await f(t);
+      ok = r === true || (r && r.ok === true); if (r && r.nota) nota = r.nota;
+    } catch (e) { ok = false; nota = e.message; }
+    res.push({ id: c.id, ok, nota });
+    enviar({ tipo: 'verificado', id: m.id, res: res.slice(), parcial: true });
+  }
+  if (rota !== rotaAntes) await navegar(rotaAntes, true);
+  enviar({ tipo: 'verificado', id: m.id, res });
+}
+
+/* formulários e <a> comuns não podem recarregar o preview */
+document.addEventListener('submit', e => { if (!e.defaultPrevented) { e.preventDefault(); console.info('Formulário enviado. No Next.js de verdade, sem preventDefault() a página recarregaria. Na aula 08 você trata o envio.'); } });
+document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[href]');
+  if (!a || e.defaultPrevented) return;
+  const href = a.getAttribute('href');
+  if (/^(blob:|data:|mailto:)/.test(href)) return; // links temporários (Storage) e e-mail abrem normalmente
+  e.preventDefault();
+  if (/^https?:/.test(href)) { enviar({ tipo: 'externo', href }); return; }
+  if (href.startsWith('#')) return;
+  console.warn('Você usou <a href="' + href + '">. Ele recarrega a aplicação inteira. Prefira <Link href="' + href + '"> do next/link.');
+  navegar(href);
+});
+window.addEventListener('message', ev => {
+  const m = ev.data || {};
+  if (m.tipo === 'executar') executar(m);
+  else if (m.tipo === 'navegar') navegar(m.rota);
+  else if (m.tipo === 'voltar') SHIMS['next/navigation'].useRouter().back();
+  else if (m.tipo === 'verificar') verificar(m);
+  else if (m.tipo === 'ola') enviar({ tipo: 'carregado' });
+  else if (m.tipo === 'rede-config') window.__rede.configurar(m.cfg);
+  else if (m.tipo === 'limpar-cookies') { pote.clear(); avisarCookies(); console.info('Cookies apagados.'); }
+  else if (m.tipo === 'rede-banco') { window.__rede.resetarBanco(); console.info('Banco simulado restaurado ao estado inicial.'); if (ultimaExec && usaBancoAgora(ultimaExec)) window.__banco.preparar(ultimaExec.sql || [], true).then(() => console.info('PostgreSQL local recriado: migrations e seed aplicados de novo.')); }
+  else if (m.tipo === 'sql') { window.__banco.livre(m.sql).then(r => enviar({ tipo: 'sql-res', id: m.id, res: r }), e => enviar({ tipo: 'sql-res', id: m.id, res: { erro: e.message + (e.position ? ' (posição ' + e.position + ')' : '') } })); }
+  else if (m.tipo === 'testes') { rodarTestes().then(res => enviar({ tipo: 'testes-res', res }), e => enviar({ tipo: 'testes-res', res: [{ arq: '?', nome: 'erro', ok: false, erro: e.message }] })).then(() => { if (ultimaExec) executar(Object.assign({}, ultimaExec, { rota }), true); }); }
+  else if (m.tipo === 'banco-tabelas') { window.__banco.tabelas().then(l => enviar({ tipo: 'banco-tabelas', lista: l }), () => enviar({ tipo: 'banco-tabelas', lista: [] })); }
+});
+window.__pronto = true;
+enviar({ tipo: 'carregado' });
+}
+</script>
+</body>
+</html>
